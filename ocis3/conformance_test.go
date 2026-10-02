@@ -3,6 +3,7 @@
 package ocis3
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"os/exec"
@@ -27,9 +28,14 @@ func minioRegistry(t *testing.T) *Registry {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "run", "--rm", "-d", "-p", "127.0.0.1::9000", "-e", "MINIO_ROOT_USER=oci-test", "-e", "MINIO_ROOT_PASSWORD=oci-test-password", minioImage, "server", "/data", "--address", ":9000").CombinedOutput()
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-d", "-p", "127.0.0.1::9000", "-e", "MINIO_ROOT_USER=oci-test", "-e", "MINIO_ROOT_PASSWORD=oci-test-password", minioImage, "server", "/data", "--address", ":9000")
+	// A cold runner pulls the image first. Pull progress goes to stderr and
+	// must not become part of the container ID printed on stdout.
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("starting MinIO: %v\n%s", err, out)
+		t.Fatalf("starting MinIO: %v\n%s%s", err, out, stderr.String())
 	}
 	id := strings.TrimSpace(string(out))
 	t.Cleanup(func() {
