@@ -41,6 +41,7 @@ has its own module. External dependencies in the core module support tests.
 | `pkg/dockerhub` | Docker Hub hostnames for reference normalization, registry connections, and credential lookup. |
 | `pkg/mux` | General-purpose HTTP routing with path templates and middleware. |
 | `pkg/ociauth` | Authentication transport implementing the Docker/OCI token flow, plus helpers for loading credentials from Docker config files. |
+| [`pkg/ocibench`](./pkg/ocibench/README.md) | Benchmark harness and CLI (`cmd/ocibench`) for measuring OCI registry throughput, latency, and optional Go pprof/runtime metrics. |
 | `pkg/ocidigest` | OCI-compatible content digest calculation, validation, and streaming verification. |
 | `pkg/ociref` | OCI reference parsing, validation, and normalization. |
 | `pkg/ocitransfer` | Image, index, artifact, and repository copies, plus streaming blob transfers with parallel downloads and sequential chunked uploads. |
