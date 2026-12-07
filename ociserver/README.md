@@ -151,7 +151,10 @@ request context, wrap the backend with `ocimiddleware.AccessCheckerContext`
 inside `ociserver.WithAuthorizer` and return `ociserver.UnauthorizedError` or
 `ociserver.DeniedError` (both implement `ociserver.AuthError` and unwrap to
 `oci.ErrUnauthorized` / `oci.ErrDenied`). `ociserver.WriteError` writes any
-`*ociserver.OCIError` directly from an `Authorize` hook.
+`*ociserver.OCIError` directly from an `Authorize` hook. Use
+`ociauth.ParseRequestAuthorization`, `ociauth.BasicChallenge`, and
+`ociauth.BearerChallenge` to parse incoming `Authorization` headers and build
+`WWW-Authenticate` challenges.
 
 The hook runs before the OCI handlers, including `/v2/` discovery, uploads,
 and optional tag-history routes. `ServerConfig.Middlewares` run outside it.
