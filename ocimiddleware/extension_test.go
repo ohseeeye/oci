@@ -29,6 +29,9 @@ var historyWrappers = []struct {
 	{"AccessChecker", "tenant/app", func(r oci.Registry) oci.Registry {
 		return ocimiddleware.AccessChecker(r, func(string, ocimiddleware.AccessKind) error { return nil })
 	}},
+	{"AccessCheckerContext", "tenant/app", func(r oci.Registry) oci.Registry {
+		return ocimiddleware.AccessCheckerContext(r, func(context.Context, string, ocimiddleware.AccessKind) error { return nil })
+	}},
 	{"Select", "tenant/app", func(r oci.Registry) oci.Registry {
 		return ocimiddleware.Select(r, func(repo string) bool { return repo == "tenant/app" })
 	}},

@@ -130,25 +130,28 @@ are not resolved to digests before authorization. Upload session IDs and query
 parameters are not content references; mount source repositories and upload
 digests remain available through `r.URL.Query()`.
 
-For example, an application can package its auth hook with the registry. This
-snippet uses `net/http`, `oci`, and `ociserver`:
+Use `ociserver.WithAuthorizer` and `ociserver.AuthorizerFunc` to attach an
+authorizer to an existing registry without losing optional capabilities such as
+`oci.TagHistory` or `ociserver.Redirecter`:
 
 ```go
-type securedRegistry struct {
-    oci.Registry
-    authorize func(http.ResponseWriter, *http.Request, string, string, http.Handler)
-}
-
-var _ ociserver.Authorizer = (*securedRegistry)(nil)
-
-func (r *securedRegistry) Authorize(w http.ResponseWriter, req *http.Request, repo, reference string, next http.Handler) {
-    r.authorize(w, req, repo, reference, next)
-}
+secured := ociserver.WithAuthorizer(backend, ociserver.AuthorizerFunc(
+    func(w http.ResponseWriter, req *http.Request, repo, reference string, next http.Handler) {
+        authorizeRequest(w, req, repo, reference, next)
+    },
+))
+handler, err := ociserver.New(secured, nil)
 ```
 
-Pass `&securedRegistry{Registry: backend, authorize: authorizeRequest}` to `New`,
-where `authorizeRequest` is the application's auth hook. No auth field in
-`ServerConfig` is needed. This replaces the former `AuthMiddleware` field.
+No auth field in `ServerConfig` is needed. This replaces the former
+`AuthMiddleware` field.
+
+To enforce per-repository permissions based on the identity attached to the
+request context, wrap the backend with `ocimiddleware.AccessCheckerContext`
+inside `ociserver.WithAuthorizer` and return `ociserver.UnauthorizedError` or
+`ociserver.DeniedError` (both implement `ociserver.AuthError` and unwrap to
+`oci.ErrUnauthorized` / `oci.ErrDenied`). `ociserver.WriteError` writes any
+`*ociserver.OCIError` directly from an `Authorize` hook.
 
 The hook runs before the OCI handlers, including `/v2/` discovery, uploads,
 and optional tag-history routes. `ServerConfig.Middlewares` run outside it.
