@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -309,5 +308,5 @@ func TestAuthorizerWithAccessCheckerContextEndToEnd(t *testing.T) {
 
 	// Direct Go call still observes wrapped sentinel error.
 	_, err = checked.ResolveTag(t.Context(), "team/app", "v1")
-	require.True(t, errors.Is(err, oci.ErrUnauthorized))
+	require.ErrorIs(t, err, oci.ErrUnauthorized)
 }
