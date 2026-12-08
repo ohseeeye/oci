@@ -75,7 +75,6 @@ func (s *MultiFS) RenderHeader(w http.ResponseWriter, r *http.Request, fname str
 		return fmt.Errorf("something went wrong")
 	}
 	return s.lastFs.RenderHeader(w, r, fname, f, ctype)
-
 }
 
 func (s *MultiFS) err(name string) fs.File {
@@ -134,7 +133,6 @@ func (s *MultiFS) Everything() ([]fs.DirEntry, error) {
 	for i, sfs := range s.fss {
 		layerWhiteouts := map[string]struct{}{}
 		for _, fm := range sfs.files {
-			fm := fm
 			sde := sfs.dirEntry("", &fm)
 			name := path.Base(fm.Name)
 			dir := path.Dir(fm.Name)
@@ -505,7 +503,6 @@ func (s *SociFS) ReadDir(original string) ([]fs.DirEntry, error) {
 func (s *SociFS) Everything() ([]fs.DirEntry, error) {
 	des := make([]fs.DirEntry, 0, len(s.files))
 	for _, fm := range s.files {
-		fm := fm
 		des = append(des, s.dirEntry("", &fm))
 	}
 	return des, nil
@@ -535,7 +532,6 @@ func (s *SociFS) readDir(original string) *dirContent {
 	prefix := path.Clean("/" + dir)
 
 	for _, fm := range s.files {
-		fm := fm
 		name := path.Clean("/" + fm.Name)
 
 		base := path.Base(name)
@@ -556,7 +552,7 @@ func (s *SociFS) readDir(original string) *dirContent {
 		}
 
 		fdir := path.Dir(strings.TrimPrefix(name, prefix))
-		if !(fdir == "/" || (fdir == "." && prefix == "/")) {
+		if fdir != "/" && (fdir != "." || prefix != "/") {
 			if fdir != "" && fdir != "." {
 				if fdir[0] == '/' {
 					fdir = fdir[1:]
@@ -610,15 +606,13 @@ func (s *SociFS) chase(original string, gen int) (*TOCFile, string, error) {
 	dir := path.Dir(name)
 	dirs := []string{dir}
 	if dir != "" && dir != "." {
-		prev := dir
 		// Walk up to the first directory.
-		for next := prev; next != "." && filepath.ToSlash(next) != "/"; prev, next = next, filepath.Dir(next) {
+		for next := dir; next != "." && filepath.ToSlash(next) != "/"; next = filepath.Dir(next) {
 			dirs = append(dirs, strings.TrimPrefix(next, "/"))
 		}
 	}
 
 	for _, fm := range s.files {
-		fm := fm
 		if fm.Name == original || fm.Name == name {
 			if fm.Typeflag == tar.TypeSymlink {
 				return s.chase(fm.Linkname, gen+1)

@@ -24,7 +24,7 @@ func parseDigestReference(s string) (ociref.Reference, error) {
 	return ref, nil
 }
 
-func (h *handler) fetchManifest(w http.ResponseWriter, r *http.Request, ref ociref.Reference) (*manifestData, error) {
+func (h *handler) fetchManifest(_ http.ResponseWriter, r *http.Request, ref ociref.Reference) (*manifestData, error) {
 	var err error
 	var br oci.BlobReader
 	if ref.Digest != "" {
@@ -44,7 +44,7 @@ func (h *handler) fetchManifest(w http.ResponseWriter, r *http.Request, ref ocir
 	return readManifest(br)
 }
 
-func (h *handler) listTags(w http.ResponseWriter, r *http.Request, repo string) (tags *tagPage, err error) {
+func (h *handler) listTags(_ http.ResponseWriter, r *http.Request, repo string) (tags *tagPage, err error) {
 	defer func() {
 		if tags != nil {
 			h.Lock()
@@ -78,7 +78,7 @@ func (h *handler) listTags(w http.ResponseWriter, r *http.Request, repo string) 
 	return tags, nil
 }
 
-func (h *handler) listCatalog(w http.ResponseWriter, r *http.Request) (*repositoryPage, error) {
+func (h *handler) listCatalog(_ http.ResponseWriter, r *http.Request) (*repositoryPage, error) {
 	limit, err := listingLimit(r)
 	if err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func blobSize(r *http.Request, size int64) int64 {
 
 // getDigest separates a registry-relative digest reference from an archive path.
 // The entire digest token is validated; its length and encoding belong to oci.
-func (h *handler) getDigest(w http.ResponseWriter, r *http.Request) (ociref.Reference, string, error) {
+func (h *handler) getDigest(_ http.ResponseWriter, r *http.Request) (ociref.Reference, string, error) {
 	path, root, err := splitFsURL(r.URL.Path)
 	if err != nil {
 		return parseBlobPath(r.URL.Path)

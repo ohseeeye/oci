@@ -227,7 +227,7 @@ func (h *handler) getIndexN(ctx context.Context, prefix string, idx int) (index 
 	return soci.NewIndex(bs, toc, sub)
 }
 
-func (h *handler) createIndex(ctx context.Context, rc io.ReadCloser, size int64, prefix string, idx int, mediaType string) (soci.Index, error) {
+func (h *handler) createIndex(ctx context.Context, rc io.ReadCloser, _ int64, prefix string, idx int, mediaType string) (soci.Index, error) {
 	key := indexKey(prefix, idx)
 	cw, err := h.indexCache.Writer(ctx, key)
 	if err != nil {

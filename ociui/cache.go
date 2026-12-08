@@ -20,6 +20,7 @@ import (
 	"github.com/ohseeeye/oci/ociui/internal/soci"
 )
 
+// Cache stores and retrieves archive table-of-contents metadata by digest key.
 type Cache interface {
 	Get(context.Context, string) (*soci.TOC, error)
 	Put(context.Context, string, *soci.TOC) error
@@ -49,11 +50,11 @@ type dirCache struct {
 }
 
 func (d *dirCache) file(key string) string {
-	return filepath.Join(d.dir, strings.Replace(key, ":", "-", 1))
+	return filepath.Join(d.dir, filepath.Base(strings.Replace(key, ":", "-", 1)))
 }
 
 func (d *dirCache) Get(ctx context.Context, key string) (*soci.TOC, error) {
-	f, err := os.Open(d.file(key) + ".toc.json.gz")
+	f, err := os.Open(d.file(key) + ".toc.json.gz") //nolint:gosec // key is sanitized with filepath.Base under dirCache.dir
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +72,7 @@ func (d *dirCache) Get(ctx context.Context, key string) (*soci.TOC, error) {
 }
 
 func (d *dirCache) Put(ctx context.Context, key string, toc *soci.TOC) error {
-	f, err := os.OpenFile(d.file(key)+".toc.json.gz", os.O_RDWR|os.O_CREATE, 0755)
+	f, err := os.OpenFile(d.file(key)+".toc.json.gz", os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // key is sanitized with filepath.Base under dirCache.dir
 	if err != nil {
 		return err
 	}
@@ -85,7 +86,7 @@ func (d *dirCache) Put(ctx context.Context, key string, toc *soci.TOC) error {
 }
 
 func (d *dirCache) Writer(ctx context.Context, key string) (io.WriteCloser, error) {
-	tmp, err := os.CreateTemp(d.dir, key)
+	tmp, err := os.CreateTemp(d.dir, filepath.Base(key))
 	if err != nil {
 		return nil, err
 	}
@@ -98,11 +99,11 @@ func (d *dirCache) Writer(ctx context.Context, key string) (io.WriteCloser, erro
 
 func (d *dirCache) Reader(ctx context.Context, key string) (io.ReadCloser, error) {
 	slog.Debug("read directory cache", "key", key)
-	return os.Open(d.file(key) + ".tar.gz")
+	return os.Open(d.file(key) + ".tar.gz") //nolint:gosec // key is sanitized with filepath.Base under dirCache.dir
 }
 
 func (d *dirCache) RangeReader(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
-	f, err := os.Open(d.file(key) + ".tar.gz")
+	f, err := os.Open(d.file(key) + ".tar.gz") //nolint:gosec // key is sanitized with filepath.Base under dirCache.dir
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (d *dirCache) RangeReader(ctx context.Context, key string, offset, length i
 }
 
 func (d *dirCache) Size(ctx context.Context, key string) (int64, error) {
-	stat, err := os.Stat(d.file(key) + ".tar.gz")
+	stat, err := os.Stat(d.file(key) + ".tar.gz") //nolint:gosec // key is sanitized with filepath.Base under dirCache.dir
 	if err != nil {
 		return -1, err
 	}
@@ -133,7 +134,7 @@ func (d *dirWriter) Close() error {
 	if err := d.f.Close(); err != nil {
 		return fmt.Errorf("closing: %w", err)
 	}
-	if err := os.Rename(d.f.Name(), d.dst); err != nil {
+	if err := os.Rename(d.f.Name(), d.dst); err != nil { //nolint:gosec // temp file and cache destination are both constructed under dirCache.dir
 		return fmt.Errorf("renaming: %w", err)
 	}
 	return nil
@@ -154,7 +155,7 @@ type cacheEntry struct {
 	access time.Time
 }
 
-func (m *memCache) get(ctx context.Context, key string) (*cacheEntry, error) {
+func (m *memCache) get(_ context.Context, key string) (*cacheEntry, error) {
 	m.Lock()
 	defer m.Unlock()
 
@@ -193,10 +194,10 @@ func (m *memCache) Put(ctx context.Context, key string, toc *soci.TOC) error {
 	}
 
 	if len(m.entries) >= m.entryCap {
-		min, idx := e.access, -1
+		oldest, idx := e.access, -1
 		for i, e := range m.entries {
-			if e.access.Before(min) {
-				min = e.access
+			if e.access.Before(oldest) {
+				oldest = e.access
 				idx = i
 			}
 		}
@@ -214,10 +215,10 @@ func (m *memCache) New(ctx context.Context, key string) *cacheEntry {
 		access: time.Now(),
 	}
 	if len(m.entries) >= m.entryCap {
-		min, idx := e.access, -1
+		oldest, idx := e.access, -1
 		for i, e := range m.entries {
-			if e.access.Before(min) {
-				min = e.access
+			if e.access.Before(oldest) {
+				oldest = e.access
 				idx = i
 			}
 		}
@@ -409,6 +410,7 @@ func (t *multiWriter) Close() error {
 	return errors.Join(errs...)
 }
 
+// MultiWriter creates a writer that duplicates its writes and closes to all provided writers.
 func MultiWriter(writers ...io.WriteCloser) io.WriteCloser {
 	allWriters := make([]io.WriteCloser, 0, len(writers))
 	for _, w := range writers {

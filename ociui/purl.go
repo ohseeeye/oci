@@ -70,10 +70,11 @@ func (p *purl) url(repo string) (string, error) {
 	case "bitbucket":
 		return fmt.Sprintf("https://www.bitbucket.org/%s/%s/changeset/%s", p.namespace, p.name, p.version), nil
 	case "apk":
-		if p.namespace == "alpine" {
+		switch p.namespace {
+		case "alpine":
 			arch := p.qualifiers.Get("arch")
 			return fmt.Sprintf("https://apk.dag.dev/https/dl-cdn.alpinelinux.org/alpine/edge/main/%s/%s-%s.apk", arch, p.name, p.version), nil
-		} else if p.namespace == "wolfi" {
+		case "wolfi":
 			arch := p.qualifiers.Get("arch")
 			return fmt.Sprintf("https://apk.dag.dev/https/packages.wolfi.dev/os/%s/%s-%s.apk", arch, p.name, p.version), nil
 		}

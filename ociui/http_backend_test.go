@@ -135,7 +135,7 @@ func TestHTTPAuthTransport(t *testing.T) {
 		user, pass, ok := r.BasicAuth()
 		if !ok || user != "user" || pass != "pass" {
 			w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
-			http.Error(w, "authentication required", 401)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 		serve.ServeHTTP(w, r)
@@ -191,7 +191,7 @@ func TestAnonymousBearerFlow(t *testing.T) {
 		}
 		if r.Header.Get("Authorization") != "Bearer anonymous-token" {
 			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/token",service="test",scope="repository:team/widget:pull"`, server.URL))
-			http.Error(w, "authentication required", 401)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 		serve.ServeHTTP(w, r)

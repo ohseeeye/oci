@@ -279,7 +279,7 @@ func (t *leaf) init() error {
 
 			t.toc = &TOC{}
 			if err := json.NewDecoder(tr).Decode(t.toc); err != nil {
-				return fmt.Errorf("Decode toc: %w", err)
+				return fmt.Errorf("decode toc: %w", err)
 			}
 			t.toc.Size = header.Size
 			t.toc.ArchiveSize = zr.UncompressedCount()

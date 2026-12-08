@@ -56,11 +56,11 @@ type GGUFString struct {
 }
 
 func (r *GGUFFileReader) readString() (string, error) {
-	len := uint64(0)
-	if err := binary.Read(r.reader, binary.LittleEndian, &len); err != nil {
+	length := uint64(0)
+	if err := binary.Read(r.reader, binary.LittleEndian, &length); err != nil {
 		return "", err
 	}
-	buf := make([]byte, int(len))
+	buf := make([]byte, int(length))
 	if err := binary.Read(r.reader, binary.LittleEndian, &buf); err != nil {
 		return "", err
 	}
@@ -264,7 +264,7 @@ func (r *GGUFFileReader) ReadValue(typ ggufMetadataValueType) (string, error) {
 			limit = 16
 		}
 		avs := make([]string, 0, int(limit))
-		for i := uint64(0); i < alen; i++ {
+		for i := range alen {
 			av, err := r.ReadValue(atyp)
 			if err != nil {
 				return "", err

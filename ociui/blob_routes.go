@@ -41,8 +41,7 @@ func parseBlobPath(path string) (ociref.Reference, string, error) {
 func (h *handler) renderBlob(w http.ResponseWriter, r *http.Request) error {
 	ref, prefix, err := parseBlobPath(r.URL.Path)
 	if err != nil {
-		http.Error(w, "invalid blob reference", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid blob reference")
 	}
 	archivePath := strings.TrimPrefix(r.URL.Path, prefix)
 	for _, part := range strings.Split(archivePath, "/") {

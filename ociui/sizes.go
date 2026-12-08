@@ -48,7 +48,7 @@ func (h *handler) renderSizeIndex(w http.ResponseWriter, r *http.Request, ref oc
 		query.Set("size", strconv.FormatInt(child.Size, 10))
 		// Preserve search/path/all options so they apply once a platform is
 		// selected. There is no host-platform inference or eager layer fetch.
-		target := withQuery(localURL("sizes/"+childRef, nil), query)
+		target := withQuery(localURL("sizes/"+childRef), query)
 		fmt.Fprintf(w, "<tr><td><a href=\"%s\">%s</a></td><td title=\"%s\">%d</td><td><a href=\"%s\">%s</a></td></tr>\n",
 			html.EscapeString(target), html.EscapeString(strings.Trim(name, "/")), renderSize(child.Size), child.Size,
 			html.EscapeString(imageURL(childRef)), html.EscapeString(child.Digest.String()))

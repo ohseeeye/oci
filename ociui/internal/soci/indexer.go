@@ -89,7 +89,8 @@ func NewIndexer(rc io.ReadCloser, w io.Writer, span int64, mediaType string) (*I
 	i.zw = zw
 	i.w = &bufferedIndexWriter{WriteCloser: zw, buffer: bw}
 
-	if kind == "tar+gzip" {
+	switch kind {
+	case "tar+gzip":
 		i.updates = make(chan *flate.Checkpoint, 10)
 		zr, err := gzip.NewReaderWithSpans(pr, span, i.updates)
 		if err != nil {
@@ -98,7 +99,7 @@ func NewIndexer(rc io.ReadCloser, w io.Writer, span int64, mediaType string) (*I
 
 		i.zr = zr
 		i.tr = tar.NewReader(zr)
-	} else if kind == "tar+zstd" {
+	case "tar+zstd":
 		cr := &countReader{r: pr}
 		zr, err := zstd.NewReader(cr, zstd.WithDecoderConcurrency(1))
 		if err != nil {
@@ -107,10 +108,10 @@ func NewIndexer(rc io.ReadCloser, w io.Writer, span int64, mediaType string) (*I
 		i.toc.Checkpoints = append(i.toc.Checkpoints, &flate.Checkpoint{Empty: true})
 		i.zr = &zstdCountReader{in: cr, dec: zr}
 		i.tr = tar.NewReader(i.zr)
-	} else if kind == "tar" {
+	case "tar":
 		i.zr = &countReader{pr, 0}
 		i.tr = tar.NewReader(i.zr)
-	} else {
+	default:
 		// Not a wrapped tar!
 		return nil, kind, pr, tpr, nil
 	}

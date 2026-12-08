@@ -24,12 +24,12 @@ import (
 	"time"
 
 	"github.com/digitorus/timestamp"
+	"github.com/ohseeeye/oci"
 	httpserve "github.com/ohseeeye/oci/ociui/internal/forks/http"
 	"github.com/ohseeeye/oci/ociui/internal/gguf"
 	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 	"github.com/ohseeeye/oci/ociui/internal/soci"
 	"github.com/ohseeeye/oci/ociui/internal/xxd"
-	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ociref"
 	"golang.org/x/sync/errgroup"
 )
@@ -135,6 +135,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
+// HandleFuncE is an HTTP handler function that returns an error.
 type HandleFuncE func(http.ResponseWriter, *http.Request) error
 
 func (h *handler) errHandler(hfe HandleFuncE) http.HandlerFunc {
@@ -151,11 +152,12 @@ func (h *handler) errHandler(hfe HandleFuncE) http.HandlerFunc {
 }
 
 // ErrorSuggestion wraps an upstream error with a server-provided suggestion for the user.
-type ErrorSuggestion struct {
+type ErrorSuggestion struct { //nolint:errname // preserved from upstream dagdotdev API
 	err     error
 	suggest string
 }
 
+// NewErrorSuggestion wraps err with a human-readable suggestion.
 func NewErrorSuggestion(err error, suggest string) *ErrorSuggestion {
 	return &ErrorSuggestion{
 		err:     err,
@@ -171,6 +173,7 @@ func (e *ErrorSuggestion) Unwrap() error {
 	return e.err
 }
 
+// Suggestion returns the HTML suggestion associated with the error.
 func (e *ErrorSuggestion) Suggestion() string {
 	return e.suggest
 }
@@ -230,7 +233,7 @@ func (h *handler) renderRepo(w http.ResponseWriter, r *http.Request, repo string
 		renderRepoManage(w, repo, tags.Tags, r.URL.RequestURI())
 	}
 
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 	return nil
 }
 
@@ -254,7 +257,9 @@ func (h *handler) renderCatalog(w http.ResponseWriter, r *http.Request, repo str
 		repo:  repo,
 	}
 
-	w.Write([]byte(registryForms))
+	if _, err := w.Write([]byte(registryForms)); err != nil {
+		return err
+	}
 	v, err := h.listCatalog(w, r)
 	if err != nil {
 		return err
@@ -267,7 +272,7 @@ func (h *handler) renderCatalog(w http.ResponseWriter, r *http.Request, repo str
 		return err
 	}
 
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 	return nil
 }
 
@@ -338,7 +343,7 @@ func (h *handler) renderManifest(w http.ResponseWriter, r *http.Request, image s
 		return err
 	}
 
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 
 	return nil
 }
@@ -433,7 +438,7 @@ func (h *handler) renderHistory(w http.ResponseWriter, r *http.Request, image st
 		return err
 	}
 
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 
 	return nil
 }
@@ -483,7 +488,7 @@ func (h *handler) renderReferrers(w http.ResponseWriter, r *http.Request, src st
 		return err
 	}
 
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 
 	return nil
 }
@@ -551,7 +556,7 @@ func (h *handler) renderBlobJSONContent(w http.ResponseWriter, r *http.Request, 
 		if _, err := io.CopyN(dumb, blob, httpserve.TooBig); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, footer)
+		fmt.Fprint(w, footer)
 
 		return nil
 	}
@@ -586,19 +591,21 @@ func (h *handler) renderBlobJSONContent(w http.ResponseWriter, r *http.Request, 
 			return fmt.Errorf("renderContent: %w", err)
 		}
 
-		r.URL.Query().Set("render", "xxd")
+		q := r.URL.Query()
+		q.Set("render", "xxd")
+		r.URL.RawQuery = q.Encode()
 		fmt.Fprintf(w, "NOTE: failed to render: %v\n", err)
 		if err := renderOctets(w, r, b); err != nil {
 			return fmt.Errorf("renderContent fallback: %w", err)
 		}
 	}
 
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 
 	return nil
 }
 
-func renderOctets(w http.ResponseWriter, r *http.Request, b []byte) error {
+func renderOctets(w http.ResponseWriter, _ *http.Request, b []byte) error {
 	fmt.Fprintf(w, "<pre>")
 	if _, err := io.Copy(xxd.NewWriter(w, int64(len(b))), bytes.NewReader(b)); err != nil {
 		return err
@@ -689,7 +696,7 @@ func (h *handler) renderDockerfile(w http.ResponseWriter, r *http.Request, ref o
 	return renderDockerfile(w, b, &m, ref.Repository)
 }
 
-func (h *handler) renderFile(w http.ResponseWriter, r *http.Request, ref ociref.Reference, kind string, blob *sizeSeeker) error {
+func (h *handler) renderFile(w http.ResponseWriter, r *http.Request, ref ociref.Reference, kind string, blob *sizeSeeker) error { //nolint:unparam // matches handler helper convention
 	mt := r.URL.Query().Get("mt")
 
 	// Allow this to be cached for an hour.
@@ -718,9 +725,10 @@ func (h *handler) renderFile(w http.ResponseWriter, r *http.Request, ref ociref.
 			Child:     ref.Digest.String(),
 		}
 		header.JQ = crane("blob") + " " + ref.String()
-		if kind == "zstd" {
+		switch kind {
+		case "zstd":
 			header.JQ += " | zstd -d"
-		} else if kind == "gzip" {
+		case "gzip":
 			header.JQ += " | gunzip"
 		}
 
@@ -809,7 +817,7 @@ func (h *handler) renderFSWithBlob(w http.ResponseWriter, r *http.Request, blob 
 		if err := h.renderGGUF(w, blob); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, footer)
+		fmt.Fprint(w, footer)
 		return nil
 	}
 
@@ -986,7 +994,6 @@ func (h *handler) multiFS(w http.ResponseWriter, r *http.Request, dig ociref.Ref
 	fss := make([]*soci.SociFS, len(m.Layers))
 	var g errgroup.Group
 	for i, layer := range m.Layers {
-		i := i
 		size := layer.Size
 		digest := layer.Digest
 		layerRef := ociref.Reference{Repository: dig.Repository, Digest: layer.Digest}
@@ -1097,7 +1104,7 @@ func (h *handler) renderIndex(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (h *handler) jq(output *jsonOutputter, b []byte, r *http.Request, header *HeaderData) ([]byte, error) {
+func (h *handler) jq(_ *jsonOutputter, b []byte, r *http.Request, header *HeaderData) ([]byte, error) {
 	jq, ok := r.URL.Query()["jq"]
 	if !ok {
 		header.JQ += " | jq ."
@@ -1560,9 +1567,10 @@ func renderDirSize(w http.ResponseWriter, r *http.Request, size int64, ref ocire
 		}
 
 		tarflags := "tar -tv"
-		if kind == "tar+gzip" {
+		switch kind {
+		case "tar+gzip":
 			tarflags = "tar -tvz"
-		} else if kind == "tar+zstd" {
+		case "tar+zstd":
 			tarflags = "tar --zstd -tv"
 		}
 

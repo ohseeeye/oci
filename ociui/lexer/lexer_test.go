@@ -7,7 +7,6 @@ import (
 )
 
 func TestLexer(t *testing.T) {
-
 	tc := []Item{{
 		ItemAccessor, "foo",
 	}, {

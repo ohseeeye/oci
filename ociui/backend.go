@@ -44,7 +44,7 @@ func readManifest(br oci.BlobReader) (*manifestData, error) {
 	return &manifestData{Descriptor: br.Descriptor(), Manifest: b}, nil
 }
 
-func (h *handler) openBlob(w http.ResponseWriter, r *http.Request, ref ociref.Reference) (oci.BlobReader, error) {
+func (h *handler) openBlob(_ http.ResponseWriter, r *http.Request, ref ociref.Reference) (oci.BlobReader, error) {
 	return h.registry.GetBlob(r.Context(), ref.Repository, ref.Digest)
 }
 
@@ -57,7 +57,7 @@ type registryRangeBlob struct {
 func (b *registryRangeBlob) Reader(ctx context.Context, off, end int64) (io.ReadCloser, error) {
 	return b.registry.GetBlobRange(ctx, b.repo, b.digest, off, end)
 }
-func (h *handler) registryBlob(w http.ResponseWriter, r *http.Request, ref ociref.Reference) (*registryRangeBlob, error) {
+func (h *handler) registryBlob(_ http.ResponseWriter, _ *http.Request, ref ociref.Reference) (*registryRangeBlob, error) { //nolint:unparam // matches handler helper convention
 	return &registryRangeBlob{registry: h.registry, repo: ref.Repository, digest: ref.Digest}, nil
 }
 
@@ -73,7 +73,7 @@ func listingLimit(r *http.Request) (int, error) {
 	}
 	return n, nil
 }
-func (h *handler) fetchReferrers(w http.ResponseWriter, r *http.Request, ref ociref.Reference) (*manifestData, error) {
+func (h *handler) fetchReferrers(_ http.ResponseWriter, r *http.Request, ref ociref.Reference) (*manifestData, error) {
 	index := oci.IndexOrManifest{SchemaVersion: 2, MediaType: oci.MediaTypeImageIndex, Manifests: []oci.Descriptor{}}
 	for desc, err := range h.registry.Referrers(r.Context(), ref.Repository, ref.Digest, nil) {
 		if err != nil {

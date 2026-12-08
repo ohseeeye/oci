@@ -48,7 +48,6 @@ func FuzzPurl(f *testing.F) {
 }
 
 func TestPurl(t *testing.T) {
-
 	for _, tc := range []struct {
 		input string
 		want  string

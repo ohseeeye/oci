@@ -139,6 +139,26 @@ linters:
         linters:
           - revive
           - errcheck
+      # Inherited code: verbatim Go stdlib forks under ociui/internal/forks.
+      - path: internal/forks/
+        linters:
+          - copyloopvar
+          - dupword
+          - errcheck
+          - errname
+          - gosec
+          - ineffassign
+          - intrange
+          - misspell
+          - nilerr
+          - predeclared
+          - revive
+          - staticcheck
+          - unconvert
+          - unparam
+          - unused
+          - usestdlibvars
+          - whitespace
       # Inherited code: pre-existing misspellings in comments and upstream test data.
       - linters:
           - misspell

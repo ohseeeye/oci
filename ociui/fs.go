@@ -29,7 +29,6 @@ func debugf(s string, i ...interface{}) {
 }
 
 // More than enough for FileServer to Peek at file contents.
-const bufferLen = 2 << 16
 
 type tarReader interface {
 	io.Reader
@@ -241,7 +240,7 @@ func (f *layerFile) Readdir(count int) ([]os.FileInfo, error) {
 		}
 
 		fdir := path.Dir(strings.TrimPrefix(name, prefix))
-		if !(fdir == "/" || (fdir == "." && prefix == "/")) {
+		if fdir != "/" && (fdir != "." || prefix != "/") {
 			if fdir != "" && fdir != "." {
 				if fdir[0] == '/' {
 					fdir = fdir[1:]
@@ -328,9 +327,8 @@ func (f dirInfo) Sys() interface{}   { return nil }
 
 type symlink struct {
 	os.FileInfo
-	name     string
-	link     string
-	typeflag byte
+	name string
+	link string
 }
 
 func (s symlink) Name() string {
@@ -376,7 +374,7 @@ func (f *rootFile) Files() iter.Seq2[fs.FileInfo, error] {
 			}
 
 			fdir := path.Dir(strings.TrimPrefix(name, prefix))
-			if !(fdir == "/" || (fdir == "." && prefix == "/")) {
+			if fdir != "/" && (fdir != "." || prefix != "/") {
 				if fdir != "" && fdir != "." {
 					if fdir[0] == '/' {
 						fdir = fdir[1:]

@@ -149,7 +149,6 @@ func renderDer(w io.Writer, b []byte) error {
 		} else {
 			fmt.Fprintf(w, "\n")
 		}
-
 	}
 	fmt.Fprintf(w, "</pre>")
 	return nil
@@ -403,13 +402,14 @@ func sequence(cert *x509.Certificate, b []byte) string {
 	return HEXIFY(cert, out)
 }
 
-func hexify(cert *x509.Certificate, b []byte) string {
+func hexify(_ *x509.Certificate, b []byte) string {
 	w := &strings.Builder{}
 	printHex(w, b)
 	return w.String()
 }
 
-func HEXIFY(cert *x509.Certificate, b []byte) string {
+// HEXIFY formats bytes as uppercase colon-separated hex.
+func HEXIFY(_ *x509.Certificate, b []byte) string {
 	w := &strings.Builder{}
 	printHEX(w, b)
 	return w.String()
@@ -619,9 +619,7 @@ func asn1debug(cert *x509.Certificate, b []byte) string {
 	)
 	cb := cryptobyte.String(b)
 
-	if cb.ReadAnyASN1(&out, &outTag) {
-		// TODO: What?
-	} else {
+	if !cb.ReadAnyASN1(&out, &outTag) {
 		return string(b)
 	}
 

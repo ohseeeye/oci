@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 	"github.com/ohseeeye/oci"
+	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
@@ -31,6 +31,7 @@ func renderSize(size int64) string {
 	return rendering.ByteSize(uint64(size))
 }
 
+// CosignMediaType is the media type for cosign simple signing payloads.
 const (
 	CosignMediaType = `application/vnd.dev.cosign.simplesigning.v1+json`
 	cosignPointee   = `application/vnd.dev.ggcr.magic/cosign-thing+json`
@@ -74,7 +75,6 @@ type jsonOutputter struct {
 	jq    []string
 	key   bool
 	root  map[string]interface{}
-	isMap bool
 
 	// image pins filesystem/config associations to the fetched manifest even
 	// when u remains a mutable tag URL. tagHistory marks descriptor-only history.
@@ -379,7 +379,7 @@ func (w *jsonOutputter) setQuery(key, value string) url.URL {
 // Keep the rest of the RawMessage in tact.
 //
 // []byte -> json.RawMessage
-// json.RawMessage -> map[string]json.RawMessage (oci.Descriptor?)
+// -> map[string]json.RawMessage (oci.Descriptor?)
 // json.RawMessage -> {map[string]raw, []raw, float64, string, bool, nil}
 func renderJSON(w *jsonOutputter, b []byte) error {
 	raw := json.RawMessage(b)
@@ -413,7 +413,7 @@ func renderRaw(w *jsonOutputter, raw *json.RawMessage) error {
 	case map[string]interface{}:
 		return renderMap(w, vv, raw)
 	case string:
-		vs := v.(string)
+		vs := vv
 		if strings.HasPrefix(vs, "https://") && !strings.Contains(vs, " ") {
 			// Probably a link?
 			w.tabf()
@@ -649,9 +649,8 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 
 									// Don't fall through to renderRaw.
 									continue
-								} else {
-									log.Printf("p.url: %v", err)
 								}
+								log.Printf("p.url: %v", err)
 							}
 						}
 					} else {
@@ -682,9 +681,8 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 
 									// Don't fall through to renderRaw.
 									continue
-								} else {
-									log.Printf("p.url: %v", err)
 								}
+								log.Printf("p.url: %v", err)
 							}
 						}
 					} else {
@@ -792,9 +790,10 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 								return fmt.Errorf("base64 -d: %w", err)
 							}
 							remainder := len(v) % 3
-							if remainder == 1 {
+							switch remainder {
+							case 1:
 								qs.Add("jq", `awk '{print $1"=="}'`)
-							} else if remainder == 2 {
+							case 2:
 								qs.Add("jq", `awk '{print $1"="}'`)
 							}
 						}
@@ -833,9 +832,10 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 								return fmt.Errorf("base64 -d: %w", err)
 							}
 							remainder := len(v) % 3
-							if remainder == 1 {
+							switch remainder {
+							case 1:
 								qs.Add("jq", `awk '{print $1"=="}'`)
-							} else if remainder == 2 {
+							case 2:
 								qs.Add("jq", `awk '{print $1"="}'`)
 							}
 						}
@@ -935,7 +935,8 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 					qs := u.Query()
 					qs.Add("jq", strings.Join(w.jq, ""))
 
-					if _, err := base64.StdEncoding.DecodeString(s); err == nil {
+					_, err := base64.StdEncoding.DecodeString(s)
+					if err == nil {
 						qs.Add("jq", "base64 -d")
 						qs.Set("render", "raw")
 						u.RawQuery = qs.Encode()
@@ -943,9 +944,8 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 
 						// Don't fall through to renderRaw.
 						continue
-					} else {
-						log.Printf("data: %v", err)
 					}
+					log.Printf("data: %v", err)
 				}
 			}
 		case "content", "publicKey", "verifier":
@@ -1071,9 +1071,8 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 								if err == nil {
 									w.LinkImage(w.repo+":"+original+"@"+h.String(), original)
 									continue
-								} else {
-									log.Printf("maybeHash(%q): %v", maybeHash, err)
 								}
+								log.Printf("maybeHash(%q): %v", maybeHash, err)
 							}
 							w.LinkImage(w.repo+":"+original, original)
 						} else {
@@ -1366,7 +1365,7 @@ func renderMap(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage)
 					qs.Add("jq", "base64 -d")
 					if k == "io.cncf.notary.timestampSignature" {
 						qs.Set("render", "timestamp")
-					} else if !(len(s) > 2 && s[0] == 'e' && s[1] == 'y') {
+					} else if len(s) <= 2 || s[0] != 'e' || s[1] != 'y' {
 						qs.Set("render", "xxd")
 					}
 					u.RawQuery = qs.Encode()
@@ -1552,7 +1551,7 @@ func renderAnnotations(w *jsonOutputter, o map[string]interface{}, raw *json.Raw
 }
 
 // todo: refactor
-func renderManifest(w *jsonOutputter, o map[string]interface{}, raw *json.RawMessage) error {
+func renderManifest(w *jsonOutputter, _ map[string]interface{}, raw *json.RawMessage) error {
 	rawMap := map[string]json.RawMessage{}
 	if err := json.Unmarshal(*raw, &rawMap); err != nil {
 		return err
@@ -1635,7 +1634,7 @@ func renderList(w *jsonOutputter, raw *json.RawMessage) error {
 				qs.Add("jq", "base64 -d")
 				if w.jth(-1) == "[\"33\"]" {
 					qs.Set("render", "der")
-				} else if !(len(s) > 2 && s[0] == 'e' && s[1] == 'y') {
+				} else if len(s) <= 2 || s[0] != 'e' || s[1] != 'y' {
 					qs.Set("render", "xxd")
 				}
 				u.RawQuery = qs.Encode()
@@ -1643,7 +1642,6 @@ func renderList(w *jsonOutputter, raw *json.RawMessage) error {
 
 				w.jpop()
 				continue
-
 			}
 		}
 
@@ -1757,7 +1755,7 @@ func getAnnotationLink(s string) string {
 	return ""
 }
 
-func inside(u *url.URL, ann string) bool {
+func inside(u *url.URL, ann string) bool { //nolint:unparam // parameterized by annotation key for clarity
 	for _, jq := range u.Query()["jq"] {
 		if strings.Contains(jq, `.annotations["`+ann+`"]`) {
 			return true

@@ -7,21 +7,21 @@ import (
 	"unicode/utf8"
 )
 
-// itemType identifies the type of lex items.
+// ItemType identifies the type of lex items.
 type ItemType int
 
+// Lexer token types.
 const (
-	ItemError ItemType = iota // error occurred;
-	// value is text of error
-	ItemEOF
-	ItemAccessor // access field
-	ItemIndex    // index of list
-	ItemSentinel // something like base64 decode
+	ItemError    ItemType = iota // error occurred; value is text of error
+	ItemEOF                      // end of input
+	ItemAccessor                 // access field
+	ItemIndex                    // index of list
+	ItemSentinel                 // something like base64 decode
 )
 
 const eof rune = -1
 
-// item represents a token returned from the scanner.
+// Item represents a token returned from the scanner.
 type Item struct {
 	Typ ItemType // Type, such as itemNumber.
 	Val string   // Value, such as "23.2".
@@ -44,7 +44,7 @@ func (i Item) String() string {
 // as a function that returns the next state.
 type stateFn func(*Lexer) stateFn
 
-// lexer holds the state of the scanner.
+// Lexer holds the state of the scanner.
 type Lexer struct {
 	name  string    // used only for error reports.
 	input string    // the string being scanned.
@@ -55,7 +55,7 @@ type Lexer struct {
 	state stateFn
 }
 
-// lex creates a new scanner for the input string.
+// Lex creates a new scanner for the input string.
 func Lex(name, input string) *Lexer {
 	l := &Lexer{
 		name:  name,
@@ -109,9 +109,9 @@ func (l *Lexer) backup() {
 // peek returns but does not consume
 // the next rune in the input.
 func (l *Lexer) peek() rune {
-	rune := l.next()
+	r := l.next()
 	l.backup()
-	return rune
+	return r
 }
 
 // acceptRun consumes a run of runes from the valid set.

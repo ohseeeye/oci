@@ -183,20 +183,25 @@ Docker-Content-Digest: <a class="mt" href="{{.DigestURL}}">{{.Descriptor.Digest}
 `
 )
 
+// RepoParent describes the parent and child components of a rendered reference.
 type RepoParent struct {
 	Parent    string
 	Child     string
 	Separator string
 }
 
+// TitleData holds template data for the HTML document title.
 type TitleData struct {
 	Title string
 }
+
+// CosignTag describes a related cosign signature or attestation tag.
 type CosignTag struct {
 	Tag   string
 	Short string
 }
 
+// HeaderData holds template data for the page header.
 type HeaderData struct {
 	Repo          string
 	CosignTags    []CosignTag

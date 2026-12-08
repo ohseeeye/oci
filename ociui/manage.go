@@ -120,6 +120,11 @@ func validateTagName(repo, tag string) error {
 	return nil
 }
 
+func writeBadRequest(w http.ResponseWriter, msg string) error {
+	http.Error(w, msg, http.StatusBadRequest)
+	return nil
+}
+
 func redirectWithNotice(w http.ResponseWriter, r *http.Request, target, notice string) {
 	u, err := url.Parse(target)
 	if err != nil {
@@ -133,8 +138,7 @@ func redirectWithNotice(w http.ResponseWriter, r *http.Request, target, notice s
 
 func (h *handler) handleManageConfirm(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form data", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid form data")
 	}
 	action := r.PostForm.Get("action")
 	repo := strings.TrimSpace(r.PostForm.Get("repo"))
@@ -197,8 +201,7 @@ func (h *handler) handleManageConfirm(w http.ResponseWriter, r *http.Request) er
 		digestStr := strings.TrimSpace(r.PostForm.Get("digest"))
 		d, err := ocidigest.Parse(digestStr)
 		if err != nil {
-			http.Error(w, "invalid digest", http.StatusBadRequest)
-			return nil
+			return writeBadRequest(w, "invalid digest")
 		}
 		title = "Confirm delete manifest"
 		summary = fmt.Sprintf("Delete manifest %s@%s?", repo, d.String())
@@ -240,14 +243,13 @@ func (h *handler) handleManageConfirm(w http.ResponseWriter, r *http.Request) er
 	fmt.Fprintf(w, `<input type="submit" value="Confirm delete"/>`+"\n")
 	fmt.Fprintf(w, `</form>`+"\n")
 	fmt.Fprintf(w, `<a href="%s">Cancel</a>`+"\n", html.EscapeString(cancelURL))
-	fmt.Fprintf(w, footer)
+	fmt.Fprint(w, footer)
 	return nil
 }
 
 func (h *handler) handleDeleteTag(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form data", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid form data")
 	}
 	repo := strings.TrimSpace(r.PostForm.Get("repo"))
 	tag := strings.TrimSpace(r.PostForm.Get("tag"))
@@ -269,8 +271,7 @@ func (h *handler) handleDeleteTag(w http.ResponseWriter, r *http.Request) error 
 
 func (h *handler) handleDeleteTags(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form data", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid form data")
 	}
 	repo := strings.TrimSpace(r.PostForm.Get("repo"))
 	if !ociref.IsValidRepository(repo) {
@@ -318,8 +319,7 @@ func (h *handler) handleDeleteTags(w http.ResponseWriter, r *http.Request) error
 
 func (h *handler) handleDeleteManifest(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form data", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid form data")
 	}
 	repo := strings.TrimSpace(r.PostForm.Get("repo"))
 	digestStr := strings.TrimSpace(r.PostForm.Get("digest"))
@@ -329,8 +329,7 @@ func (h *handler) handleDeleteManifest(w http.ResponseWriter, r *http.Request) e
 	}
 	d, err := ocidigest.Parse(digestStr)
 	if err != nil {
-		http.Error(w, "invalid digest", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid digest")
 	}
 	if err := h.registry.DeleteManifest(r.Context(), repo, d); err != nil {
 		return fmt.Errorf("delete manifest %s@%s: %w", repo, d, err)
@@ -342,8 +341,7 @@ func (h *handler) handleDeleteManifest(w http.ResponseWriter, r *http.Request) e
 
 func (h *handler) handleRetag(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form data", http.StatusBadRequest)
-		return nil
+		return writeBadRequest(w, "invalid form data")
 	}
 	repo := strings.TrimSpace(r.PostForm.Get("repo"))
 	sourceTag := strings.TrimSpace(r.PostForm.Get("source_tag"))
@@ -370,8 +368,7 @@ func (h *handler) handleRetag(w http.ResponseWriter, r *http.Request) error {
 	if digestStr != "" {
 		d, err := ocidigest.Parse(digestStr)
 		if err != nil {
-			http.Error(w, "invalid digest", http.StatusBadRequest)
-			return nil
+			return writeBadRequest(w, "invalid digest")
 		}
 		ref = ociref.Reference{Repository: repo, Digest: d}
 	} else if sourceTag != "" {

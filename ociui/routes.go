@@ -9,39 +9,39 @@ import (
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
 
-// localURL keeps registry links on this origin and escapes path/query data
+// localURL keeps registry links on this origin and escapes path data
 // without escaping repository separators or the ':' and '@' in pull references.
-func localURL(path string, query url.Values) string {
-	return (&url.URL{Path: "/" + strings.TrimLeft(path, "/"), RawQuery: query.Encode()}).String()
+func localURL(path string) string {
+	return (&url.URL{Path: "/" + strings.TrimLeft(path, "/")}).String()
 }
 
 func repoURL(repo string) string {
 	if repo == "" {
 		return "/"
 	}
-	return localURL(repo+"/tags/list", nil)
+	return localURL(repo + "/tags/list")
 }
 func imageURL(ref string) string {
 	// A bare path is a repository landing page, not an implicit latest image.
 	if ociref.IsValidRepository(ref) {
 		ref += ":latest"
 	}
-	return localURL(ref, nil)
+	return localURL(ref)
 }
 func blobURL(ref string) string {
 	repo, digest, _ := strings.Cut(ref, "@")
 	repo, _, _ = strings.Cut(repo, ":")
-	return localURL(repo+"/blobs/"+digest, nil)
+	return localURL(repo + "/blobs/" + digest)
 }
 func referrersURL(repo, digest string) string {
-	return localURL(repo+"/referrers/"+digest, nil)
+	return localURL(repo + "/referrers/" + digest)
 }
 func historyURL(ref ociref.Reference) string {
 	tag := ref.Tag
 	if tag == "" {
 		tag = "latest"
 	}
-	return localURL(ref.Repository+"/_oci/tag-history/"+tag, nil)
+	return localURL(ref.Repository + "/_oci/tag-history/" + tag)
 }
 func withQuery(target string, query url.Values) string {
 	if len(query) == 0 {
@@ -56,7 +56,7 @@ func contentURL(mt, ref string) string {
 	case "manifest":
 		return imageURL(ref)
 	case "fs":
-		return localURL("fs/"+ref, nil)
+		return localURL("fs/" + ref)
 	default:
 		return blobURL(ref)
 	}
@@ -123,16 +123,14 @@ func (h *handler) routes() http.Handler {
 	page("/*repo/_oci/tag-history/:tag", func(w http.ResponseWriter, r *http.Request) error {
 		ref, err := ociref.ParseRelative(mux.URLParam(r, "repo") + ":" + mux.URLParam(r, "tag"))
 		if err != nil || ref.Digest != "" || ref.Tag != mux.URLParam(r, "tag") {
-			http.Error(w, "invalid tag history reference", http.StatusBadRequest)
-			return nil
+			return writeBadRequest(w, "invalid tag history reference")
 		}
 		return h.renderHistory(w, r, ref.String())
 	})
 	page("/*reference", func(w http.ResponseWriter, r *http.Request) error {
 		ref, err := ociref.ParseRelative(mux.URLParam(r, "reference"))
 		if err != nil {
-			http.Error(w, "invalid image reference", http.StatusBadRequest)
-			return nil
+			return writeBadRequest(w, "invalid image reference")
 		}
 		return h.renderManifest(w, r, ref.String())
 	})
@@ -168,8 +166,7 @@ func (h *handler) openReference(w http.ResponseWriter, r *http.Request) error {
 	if image := strings.TrimSpace(r.URL.Query().Get("image")); image != "" {
 		ref, err := ociref.ParseRelative(image)
 		if err != nil {
-			http.Error(w, "invalid image reference", http.StatusBadRequest)
-			return nil
+			return writeBadRequest(w, "invalid image reference")
 		}
 		target = imageURL(ref.String())
 	} else if repo != "" && !ociref.IsValidRepository(repo) {
