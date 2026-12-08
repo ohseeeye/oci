@@ -5,7 +5,6 @@ package ociui
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -143,8 +143,9 @@ type tarFile struct {
 
 // buildTarGz returns a deterministic gzip-compressed tar archive over files.
 // Headers use ModTime=0, Uid=Gid=0, and tar.FormatPAX with no PAX records, and
-// gzip is invoked with no Name/Comment/ModTime — so the output bytes (and
-// therefore the digest) are stable across runs.
+// gzip uses the version-pinned klauspost/compress/gzip encoder with no
+// Name/Comment/ModTime so output bytes (and digests) stay stable across both
+// runs and Go toolchain versions.
 func buildTarGz(t *testing.T, files []tarFile) []byte {
 	t.Helper()
 	var buf bytes.Buffer
