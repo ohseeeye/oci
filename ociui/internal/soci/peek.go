@@ -12,7 +12,7 @@ import (
 
 	ogzip "compress/gzip"
 
-	kzstd "github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	kzstd "github.com/klauspost/compress/zstd"
 
 	"github.com/ohseeeye/oci/ociui/internal/gzip"
 	"github.com/ohseeeye/oci/ociui/internal/zstd"

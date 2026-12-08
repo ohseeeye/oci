@@ -19,8 +19,7 @@ claim that every file matches the committed upstream revision.
 - `ociui/internal/render`: shared, standard-library-only presentation helpers.
 - `ociui/internal/xxd`: binary previews.
 - `ociui/internal/soci`: seekable archive indexing and filesystem reads.
-- `ociui/internal/forks`: the required HTTP, ELF, and gzip/flate/zstd
-  forks, including their transitive compression packages.
+- `ociui/internal/forks`: the required HTTP, ELF, and gzip/flate forks.
 
 Only the transitive package closure needed by `ociui` and its tests was copied,
 including platform-specific Go/assembly files and support-package tests. Other
@@ -35,10 +34,10 @@ Modified Go files carry a relocation notice and retain existing copyright
 headers. Formatting was normalized with `gofmt`; no functionality was intentionally
 changed during relocation. Test golden files and embedded assets were retained.
 
-The remaining compression forks expose checkpoint/state functionality used by
-SOCI; they are not interchangeable with the standard library or an unmodified
-compression module. The registry backend uses the regular
-`github.com/klauspost/compress` module for stored manifest compression.
+The remaining gzip/flate compression forks expose checkpoint/state functionality
+used by SOCI for mid-stream deflate seeking; they are not interchangeable with
+the standard library. Zstd decoding uses the upstream `github.com/klauspost/compress/zstd`
+dependency directly; the forked `klauspost/compress` tree has been removed.
 
 ### Logging and HTTP compression cleanup
 
@@ -173,12 +172,8 @@ The source project's Apache-2.0 license is retained as `LICENSE`. Existing
 per-file attribution notices are preserved. Additional fork licenses are retained:
 
 - Go-derived forks: `internal/forks/LICENSE-Go` (BSD-style).
-- Klaus Post compression forks:
-  `internal/forks/github.com/klauspost/compress/LICENSE`.
-- Upstream HTTP compression: the regular module's `gzhttp/LICENSE` (Apache-2.0),
-  bundled in Docker as `/usr/share/licenses/dreg/gzhttp.LICENSE`.
-- xxhash:
-  `internal/forks/github.com/klauspost/compress/zstd/internal/xxhash/LICENSE.txt` (MIT).
+- Upstream `github.com/klauspost/compress` (used for `gzhttp` and `zstd`):
+  Apache-2.0 / BSD-3-Clause via the Go module dependency.
 
 The Docker runtime includes these notices under `/usr/share/licenses/dreg/`.
 

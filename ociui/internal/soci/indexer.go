@@ -11,7 +11,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/klauspost/compress/zstd"
 
 	ogzip "compress/gzip"
 
@@ -23,7 +23,6 @@ import (
 type Indexer struct {
 	toc      *TOC
 	updates  chan *flate.Checkpoint
-	zupdates chan *zstd.Checkpoint
 	g        errgroup.Group
 	in       io.ReadCloser
 	zr       checkpointReader
@@ -100,13 +99,14 @@ func NewIndexer(rc io.ReadCloser, w io.Writer, span int64, mediaType string) (*I
 		i.zr = zr
 		i.tr = tar.NewReader(zr)
 	} else if kind == "tar+zstd" {
-		i.zupdates = make(chan *zstd.Checkpoint, 10)
-		zr, err := zstd.NewReader(pr, zstd.WithCheckpoints(i.zupdates), zstd.WithDecoderConcurrency(1))
+		cr := &countReader{r: pr}
+		zr, err := zstd.NewReader(cr, zstd.WithDecoderConcurrency(1))
 		if err != nil {
 			return nil, kind, pr, nil, fmt.Errorf("zstd.NewReader: %w", err)
 		}
-		i.zr = zr
-		i.tr = tar.NewReader(zr)
+		i.toc.Checkpoints = append(i.toc.Checkpoints, &flate.Checkpoint{Empty: true})
+		i.zr = &zstdCountReader{in: cr, dec: zr}
+		i.tr = tar.NewReader(i.zr)
 	} else if kind == "tar" {
 		i.zr = &countReader{pr, 0}
 		i.tr = tar.NewReader(i.zr)
@@ -134,8 +134,6 @@ func (i *Indexer) Next() (*tar.Header, error) {
 			}
 			if i.updates != nil {
 				close(i.updates)
-			} else if i.zupdates != nil {
-				close(i.zupdates)
 			}
 			i.finished = true
 		}
@@ -155,7 +153,11 @@ func (i *Indexer) Read(p []byte) (int, error) {
 
 func (i *Indexer) Close() error {
 	// TODO: racey?
-	return errors.Join(i.in.Close(), i.w.Close())
+	var decErr error
+	if c, ok := i.zr.(io.Closer); ok {
+		decErr = c.Close()
+	}
+	return errors.Join(decErr, i.in.Close(), i.w.Close())
 }
 
 func (i *Indexer) Size() int64 {
@@ -244,17 +246,31 @@ func (i *Indexer) processUpdates() error {
 			i.toc.Checkpoints = append(i.toc.Checkpoints, u)
 		}
 	}
-	// TODO: uhhh
-	if i.zupdates != nil {
-		for update := range i.zupdates {
-			u := flate.Checkpoint{
-				In:    update.In,
-				Out:   update.Out,
-				Empty: update.Empty,
-			}
-			i.toc.Checkpoints = append(i.toc.Checkpoints, &u)
-		}
-	}
+	return nil
+}
+
+type zstdCountReader struct {
+	in  *countReader
+	dec *zstd.Decoder
+	out int64
+}
+
+func (z *zstdCountReader) Read(p []byte) (int, error) {
+	n, err := z.dec.Read(p)
+	z.out += int64(n)
+	return n, err
+}
+
+func (z *zstdCountReader) CompressedCount() int64 {
+	return z.in.n
+}
+
+func (z *zstdCountReader) UncompressedCount() int64 {
+	return z.out
+}
+
+func (z *zstdCountReader) Close() error {
+	z.dec.Close()
 	return nil
 }
 

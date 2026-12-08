@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/klauspost/compress/zstd"
 )
 
 // fakeRegistry is a minimal OCI distribution registry implementation backed by

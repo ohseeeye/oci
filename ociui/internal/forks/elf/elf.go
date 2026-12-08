@@ -21,7 +21,7 @@ import (
 
 	"slices"
 
-	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/klauspost/compress/zstd"
 	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 )
 

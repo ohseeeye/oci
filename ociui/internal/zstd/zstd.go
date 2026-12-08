@@ -22,7 +22,7 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/klauspost/compress/zstd"
 )
 
 // MagicHeader is the start of zstd files.

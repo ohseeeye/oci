@@ -17,7 +17,7 @@ import (
 
 	"github.com/ohseeeye/oci/ociui/internal/forks/compress/flate"
 	"github.com/ohseeeye/oci/ociui/internal/forks/compress/gzip"
-	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/klauspost/compress/zstd"
 )
 
 type Index interface {
