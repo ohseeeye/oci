@@ -166,7 +166,12 @@ func (s *Server) root() http.HandlerFunc {
 	}
 }
 
-func returnError(w http.ResponseWriter, oe *OCIError) {
+// WriteError writes an OCI distribution error response body and status code.
+// A nil oe is written as [ErrServerError].
+func WriteError(w http.ResponseWriter, oe *OCIError) {
+	if oe == nil {
+		oe = ErrServerError()
+	}
 	b, err := json.Marshal(map[string]any{
 		"errors": []*OCIError{oe},
 	})
@@ -180,6 +185,10 @@ func returnError(w http.ResponseWriter, oe *OCIError) {
 	}
 	w.WriteHeader(oe.status)
 	_, _ = w.Write(b)
+}
+
+func returnError(w http.ResponseWriter, oe *OCIError) {
+	WriteError(w, oe)
 }
 
 // Authorizer provides registry-owned HTTP authentication and authorization.

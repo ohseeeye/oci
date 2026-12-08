@@ -209,6 +209,65 @@ func TestAccessCheckerAccessRequest(t *testing.T) {
 	})
 }
 
+func TestAccessCheckerContextFiltersRepositoriesByCaller(t *testing.T) {
+	type callerKey struct{}
+
+	backend := ocimem.New()
+	manifest := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}`)
+	for _, repo := range []string{"alice/app", "bob/app", "shared/app"} {
+		_, err := backend.PushManifest(t.Context(), repo, manifest, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}})
+		require.NoError(t, err)
+	}
+
+	wrapped := AccessCheckerContext(backend, func(ctx context.Context, repo string, access AccessKind) error {
+		caller, _ := ctx.Value(callerKey{}).(string)
+		if caller == "" {
+			return oci.ErrUnauthorized
+		}
+		if access == AccessList && repo == "*" {
+			if caller == "guest" {
+				return oci.ErrDenied
+			}
+			return nil
+		}
+		if strings.HasPrefix(repo, caller+"/") || strings.HasPrefix(repo, "shared/") {
+			return nil
+		}
+		return oci.ErrDenied
+	})
+
+	aliceCtx := context.WithValue(t.Context(), callerKey{}, "alice")
+	bobCtx := context.WithValue(t.Context(), callerKey{}, "bob")
+	guestCtx := context.WithValue(t.Context(), callerKey{}, "guest")
+
+	aliceRepos, err := oci.All(wrapped.Repositories(aliceCtx, ""))
+	require.NoError(t, err)
+	require.Equal(t, []string{"alice/app", "shared/app"}, aliceRepos)
+
+	bobRepos, err := oci.All(wrapped.Repositories(bobCtx, ""))
+	require.NoError(t, err)
+	require.Equal(t, []string{"bob/app", "shared/app"}, bobRepos)
+
+	_, err = oci.All(wrapped.Repositories(guestCtx, ""))
+	require.ErrorIs(t, err, oci.ErrDenied)
+
+	_, err = oci.All(wrapped.Repositories(t.Context(), ""))
+	require.ErrorIs(t, err, oci.ErrUnauthorized)
+
+	// Per-repo checks also receive caller context.
+	_, err = wrapped.ResolveTag(aliceCtx, "alice/app", "latest")
+	require.NoError(t, err)
+	_, err = wrapped.ResolveTag(aliceCtx, "bob/app", "latest")
+	require.ErrorIs(t, err, oci.ErrDenied)
+
+	// MountBlob checks source read and target write with caller context.
+	blobDesc := oci.Descriptor{Digest: testDigest, Size: 4, MediaType: "application/octet-stream"}
+	_, err = backend.PushBlob(t.Context(), "bob/app", blobDesc, strings.NewReader("test"))
+	require.NoError(t, err)
+	_, err = wrapped.MountBlob(aliceCtx, "bob/app", "alice/app", testDigest)
+	require.ErrorIs(t, err, oci.ErrDenied)
+}
+
 type accessCheck struct {
 	Repo  string
 	Check AccessKind
