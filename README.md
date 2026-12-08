@@ -35,13 +35,14 @@ The core module's library packages use only the Go standard library at runtime.
 | `ocilayout` | Filesystem-backed `oci.Registry` implementation for OCI Image Layout directories, including shared and per-repository layouts. |
 | [`ocisqlite`](./ocisqlite/README.md) | Persistent registry with SQLite metadata and shared blob files; a separate Go module. |
 | `ocimem` | Lightweight in-memory `oci.Registry` implementation, useful for testing and caching. |
-| `ocimiddleware` | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, and operation logging. |
+| [`ocimiddleware`](./ocimiddleware/README.md) | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, read-through caching, and operation logging. |
 | [`ociserver`](./ociserver/README.md) | HTTP server that serves the OCI distribution protocol on top of any `oci.Registry`. |
 | [`ociui`](./ociui/README.md) | Embeddable web UI (`http.Handler`) for browsing repositories, manifests, blobs, referrers, tag history, and layer filesystems; a separate Go module. |
 | `ociunify` | Combines two registries into a single unified `oci.Registry`, with configurable read policy. |
 | `pkg/dockerhub` | Docker Hub hostnames for reference normalization, registry connections, and credential lookup. |
 | `pkg/mux` | General-purpose HTTP routing with path templates and middleware. |
 | `pkg/ociauth` | Authentication transport implementing the Docker/OCI token flow, plus helpers for loading credentials from Docker config files. |
+| [`pkg/ocibench`](./pkg/ocibench/README.md) | Benchmark harness and CLI (`cmd/ocibench`) for measuring OCI registry throughput, latency, and optional Go pprof/runtime metrics. |
 | `pkg/ocidigest` | OCI-compatible content digest calculation, validation, and streaming verification. |
 | `pkg/ociref` | OCI reference parsing, validation, and normalization. |
 | `pkg/ocitransfer` | Image, index, artifact, and repository copies, plus streaming blob transfers with parallel downloads and sequential chunked uploads. |
@@ -71,6 +72,18 @@ Memory, layout (including per-repository layouts), and SQLite backends expose
 it to accept manifests before their child content arrives and to evict referenced
 children independently. Manifest structure, descriptors, and digests are still
 validated; missing children return not found until uploaded.
+
+## Pull-through caching
+
+Wrap an upstream registry with `ocimiddleware.Cache(upstream, cache, options)`. Enable
+`AllowSparseManifests` on the cache backend so manifests can arrive before their
+children. Memory, layout (including per-repository layouts), and SQLite backends
+support this option; it defaults to false and retains manifest validation.
+
+Digest content is cached automatically. Tags always resolve upstream unless
+`ocimiddleware.CacheOptions.CacheTags` is enabled; tag expiration belongs to the backend.
+Listings and referrers always go upstream. See [cache middleware](./ocimiddleware/README.md#cache)
+for lifecycle, invalidation, and configuration details.
 
 ## Usage
 

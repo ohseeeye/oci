@@ -1,4 +1,4 @@
-package ocimem
+package ocisqlite
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/ohseeeye/oci"
-	"github.com/ohseeeye/oci/pkg/ocidigest"
 	"github.com/stretchr/testify/require"
+	"zombiezen.com/go/sqlite"
 )
 
 func pushTaggedIndex(t *testing.T, r *Registry, repo, tag, version string) oci.Descriptor {
@@ -16,7 +16,7 @@ func pushTaggedIndex(t *testing.T, r *Registry, repo, tag, version string) oci.D
 	data := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[],"annotations":{"version":%q}}`, oci.MediaTypeImageIndex, version))
 	desc, err := r.PushManifest(t.Context(), repo, data, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{tag}})
 	require.NoError(t, err)
-	return desc
+	return desc.Descriptor
 }
 
 func historyTime(t *testing.T, desc oci.Descriptor) time.Time {
@@ -27,7 +27,7 @@ func historyTime(t *testing.T, desc oci.Descriptor) time.Time {
 }
 
 func TestTagHistory(t *testing.T) {
-	r := New()
+	r := newRegistry(t, t.TempDir())
 	first := pushTaggedIndex(t, r, "example", "latest", "first")
 	second := pushTaggedIndex(t, r, "example", "latest", "second")
 	// Reassigning the same digest is still a new event.
@@ -80,7 +80,7 @@ func TestTagHistory(t *testing.T) {
 }
 
 func TestTagHistoryEmptyAndInvalidFilters(t *testing.T) {
-	r := New()
+	r := newRegistry(t, t.TempDir())
 	pushTaggedIndex(t, r, "example", "latest", "first")
 	for _, tc := range []struct{ repo, tag string }{
 		{"missing", "latest"}, {"example", "missing"},
@@ -103,20 +103,43 @@ func TestTagHistoryEmptyAndInvalidFilters(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestTagHistoryOnlyRecordsSuccessfulMutations(t *testing.T) {
-	r := NewWithConfig(&Config{ImmutableTags: true})
+func TestTagHistoryTransactionAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	r, err := New(dir, nil)
+	require.NoError(t, err)
 	first := pushTaggedIndex(t, r, "example", "latest", "first")
-	_, err := r.PushManifest(t.Context(), "example", []byte("invalid"), oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}})
-	require.Error(t, err)
-	_, err = r.PushManifest(t.Context(), "example", []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}`), oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}})
-	require.ErrorIs(t, err, oci.ErrDenied)
-	require.ErrorIs(t, r.DeleteTag(t.Context(), "example", "latest"), oci.ErrDenied)
+	// Inject a database failure after tags have been changed, to verify that
+	// manifest insertion, tag changes, and history all roll back together.
+	require.NoError(t, r.withConn(t.Context(), true, func(conn *sqlite.Conn) error {
+		return execute(conn, `CREATE TRIGGER reject_history BEFORE INSERT ON tag_history BEGIN SELECT RAISE(ABORT, 'injected history failure'); END`)
+	}))
+	data := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[],"annotations":{"version":"second"}}`, oci.MediaTypeImageIndex))
+	result, err := r.PushManifest(t.Context(), "example", data, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest", "v2"}})
+	require.ErrorContains(t, err, "injected history failure")
+	require.Empty(t, result.Tags)
+	got, err := r.ResolveTag(t.Context(), "example", "latest")
+	require.NoError(t, err)
+	require.Equal(t, first, got)
+	_, err = r.ResolveTag(t.Context(), "example", "v2")
+	require.ErrorIs(t, err, oci.ErrManifestUnknown)
 	entries, err := oci.All(r.TagHistory(t.Context(), "example", "latest", nil))
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	require.Equal(t, first.Digest, entries[0].Digest)
-	// An unknown digest is a successful query with no matching entries.
-	missing, err := oci.All(r.TagHistory(t.Context(), "example", "latest", &oci.TagHistoryParameters{Digest: ocidigest.FromBytes([]byte("missing"))}))
+	require.ErrorContains(t, r.DeleteTag(t.Context(), "example", "latest"), "injected history failure")
+	got, err = r.ResolveTag(t.Context(), "example", "latest")
 	require.NoError(t, err)
-	require.Empty(t, missing)
+	require.Equal(t, first, got)
+	require.NoError(t, r.withConn(t.Context(), true, func(conn *sqlite.Conn) error { return execute(conn, "DROP TRIGGER reject_history") }))
+	require.NoError(t, r.DeleteManifest(t.Context(), "example", first.Digest))
+	_, err = r.ResolveTag(t.Context(), "example", "latest")
+	require.ErrorIs(t, err, oci.ErrManifestUnknown)
+	beforeClose, err := oci.All(r.TagHistory(t.Context(), "example", "latest", nil))
+	require.NoError(t, err)
+	require.Len(t, beforeClose, 2)
+	require.Equal(t, oci.TagHistoryEventDeleted, beforeClose[0].Annotations[oci.TagHistoryEventAnnotation])
+	require.NoError(t, r.Close())
+	r = newRegistry(t, dir)
+	afterClose, err := oci.All(r.TagHistory(t.Context(), "example", "latest", nil))
+	require.NoError(t, err)
+	require.Equal(t, beforeClose, afterClose)
 }

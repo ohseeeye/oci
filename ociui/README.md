@@ -32,6 +32,22 @@ server-rendered confirmation page for deletions (no JavaScript required), and
 are protected with `http.CrossOriginProtection`. They are not registered when
 `AllowManage` is false.
 
+To require browser login (for example against a local `htpasswd` verifier), set
+`Options.Authenticate`:
+
+```go
+handler := ociui.NewWithOptions(registry, &ociui.Options{
+    AllowManage:  true,
+    Authenticate: verifyCredentials, // func(ctx context.Context, user, pass string) error
+})
+```
+
+When `Authenticate` is non-nil, unauthenticated UI requests redirect to `/_login`
+(non-`GET`/`HEAD` requests return `401`), sessions are stored in memory with an
+`HttpOnly; SameSite=Lax` cookie (`Options.SessionTTL` defaults to 24 hours),
+and the logged-in username is attached to each request's context via
+`ociui.UsernameFromContext` (or a custom `Options.ContextWithUser` hook).
+
 `New` panics for a nil registry. The caller owns backend construction,
 authentication, transport settings, middleware, and backend lifetime. There is no
 default HTTP client, host resolver, or transport option inside the explorer.

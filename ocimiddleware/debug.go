@@ -45,6 +45,8 @@ type logger struct {
 	*oci.Funcs
 }
 
+var _ oci.OhSeeEye = (*logger)(nil)
+
 func (r *logger) DeleteBlob(ctx context.Context, repoName string, digest oci.Digest) error {
 	r.logf("DeleteBlob %s %s {", repoName, digest)
 	err := r.r.DeleteBlob(ctx, repoName, digest)
@@ -136,15 +138,11 @@ func (r *logger) PushBlobChunkedResume(ctx context.Context, repoName, id string,
 	}, err
 }
 
-func (r *logger) PushManifest(ctx context.Context, repoName string, data []byte, mediaType string, params *oci.PushManifestParameters) (oci.Descriptor, error) {
+func (r *logger) PushManifest(ctx context.Context, repoName string, data []byte, mediaType string, params *oci.PushManifestParameters) (oci.TaggedDescriptor, error) {
 	r.logf("PushManifest %s params=%+v mediaType=%q data=%q {", repoName, params, mediaType, data)
-	desc, err := r.r.PushManifest(ctx, repoName, data, mediaType, params)
-	if err != nil {
-		r.logf("} -> %v", err)
-	} else {
-		r.logf("} -> %#v", desc)
-	}
-	return desc, err
+	result, err := r.r.PushManifest(ctx, repoName, data, mediaType, params)
+	r.logf("} -> %#v, %v", result, err)
+	return result, err
 }
 
 func (r *logger) Referrers(ctx context.Context, repoName string, digest oci.Digest, params *oci.ReferrersParameters) iter.Seq2[oci.Descriptor, error] {
@@ -178,6 +176,14 @@ func (r *logger) Tags(ctx context.Context, repoName string, params *oci.TagsPara
 		r,
 		fmt.Sprintf("Tags %s startAfter: %q limit: %d", repoName, startAfter, limit),
 		r.r.Tags(ctx, repoName, params),
+	)
+}
+
+func (r *logger) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
+	return logIterReturn(
+		r,
+		fmt.Sprintf("TagHistory %s %s params=%+v", repo, tag, params),
+		forwardTagHistory(ctx, r.r, repo, tag, params),
 	)
 }
 

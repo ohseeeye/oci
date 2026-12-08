@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,7 @@ type handler struct {
 	mux         http.Handler
 	registry    oci.Registry
 	allowManage bool
+	auth        *uiAuth
 
 	tocCache   cache
 	indexCache cache
@@ -65,6 +67,23 @@ type Options struct {
 	// including deleting tags, deleting manifests by digest, and retagging.
 	// Defaults to false (read-only).
 	AllowManage bool
+
+	// Authenticate enables opt-in session-cookie browser login. When non-nil,
+	// all UI routes require an authenticated session (unauthenticated GET/HEAD
+	// requests redirect to /_login; non-GET requests return 401). The callback
+	// validates username and password (for example against an htpasswd file).
+	// Returning nil accepts the login.
+	Authenticate func(ctx context.Context, username, password string) error
+
+	// ContextWithUser optionally derives the request context for each
+	// authenticated UI request (for example to attach an identity for
+	// ocimiddleware.AccessCheckerContext). When nil, UsernameFromContext can
+	// still be used to read the logged-in username from the context.
+	ContextWithUser func(ctx context.Context, username string) context.Context
+
+	// SessionTTL sets how long an authenticated UI session stays valid.
+	// Zero or negative defaults to 24 hours.
+	SessionTTL time.Duration
 }
 
 // New serves one registry in read-only mode. All references are
@@ -88,6 +107,7 @@ func NewWithOptions(registry oci.Registry, opts *Options) http.Handler {
 	h := handler{
 		registry:    registry,
 		allowManage: allowManage,
+		auth:        newUIAuth(opts),
 		sawTags:     map[string][]string{},
 		inflight:    map[string]*soci.Indexer{},
 		tocCache:    buildTocCache(),
@@ -130,6 +150,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		http.ServeContent(w, r, "robots.txt", time.Time{}, bytes.NewReader(robotsTXT))
 		return
+	}
+
+	if h.auth != nil && r.URL.Path != "/_login" {
+		user, ok := h.auth.lookupSession(r)
+		if !ok {
+			redirectToLogin(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		r = r.WithContext(h.auth.withUserContext(r.Context(), user))
 	}
 
 	h.mux.ServeHTTP(w, r)
@@ -201,6 +231,9 @@ func (h *handler) renderRepo(w http.ResponseWriter, r *http.Request, repo string
 	if err := bodyTmpl.Execute(w, header); err != nil {
 		return err
 	}
+	if h.auth != nil {
+		renderAuthBar(w, r)
+	}
 	if h.allowManage {
 		renderNotice(w, r)
 	}
@@ -249,6 +282,9 @@ func (h *handler) renderCatalog(w http.ResponseWriter, r *http.Request, repo str
 	if err := bodyTmpl.Execute(w, header); err != nil {
 		return err
 	}
+	if h.auth != nil {
+		renderAuthBar(w, r)
+	}
 
 	output := &jsonOutputter{
 		w:     w,
@@ -291,7 +327,7 @@ func (h *handler) renderManifest(w http.ResponseWriter, r *http.Request, image s
 	header := h.manifestHeader(ref, desc.Descriptor)
 
 	u := *r.URL
-	if ref.Digest != "" && !h.allowManage {
+	if ref.Digest != "" && !h.allowManage && h.auth == nil {
 		// Allow this to be cached for an hour.
 		w.Header().Set("Cache-Control", "max-age=3600, immutable")
 	}
@@ -333,6 +369,9 @@ func (h *handler) renderManifest(w http.ResponseWriter, r *http.Request, image s
 
 	if err := bodyTmpl.Execute(w, header); err != nil {
 		return fmt.Errorf("bodyTmpl: %w", err)
+	}
+	if h.auth != nil {
+		renderAuthBar(w, r)
 	}
 	if h.allowManage {
 		renderNotice(w, r)

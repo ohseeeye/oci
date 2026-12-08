@@ -6,7 +6,7 @@ require (
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7
 	github.com/google/go-cmp v0.6.0
 	github.com/klauspost/compress v1.20.3
-	github.com/ohseeeye/oci v0.1.2
+	github.com/ohseeeye/oci v0.2.2
 	golang.org/x/crypto v0.36.0
 	golang.org/x/sync v0.14.0
 )

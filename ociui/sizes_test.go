@@ -26,7 +26,7 @@ func pushSizeTestImage(t *testing.T, reg oci.Registry, repo, tag string, files [
 	if err != nil {
 		t.Fatal(err)
 	}
-	return desc
+	return desc.Descriptor
 }
 
 func TestManifestSizeLinkListsFiles(t *testing.T) {
@@ -144,7 +144,7 @@ func TestSizeListingEmptyStates(t *testing.T) {
 	for _, tc := range []struct {
 		desc oci.Descriptor
 		want string
-	}{{image, "No files to display"}, {index, "This index contains no manifests"}} {
+	}{{image, "No files to display"}, {index.Descriptor, "This index contains no manifests"}} {
 		if got := backendRequest(t, h, "/sizes/"+repo+"@"+tc.desc.Digest.String()); !strings.Contains(got, tc.want) {
 			t.Errorf("empty state missing %q:\n%s", tc.want, got)
 		}

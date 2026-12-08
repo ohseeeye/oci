@@ -48,7 +48,7 @@ func seedManageRegistry(t *testing.T) (*ocimem.Registry, oci.Descriptor) {
 	if err != nil {
 		t.Fatalf("push manifest: %v", err)
 	}
-	return reg, desc
+	return reg, desc.Descriptor
 }
 
 func postForm(h http.Handler, path string, form url.Values) *httptest.ResponseRecorder {

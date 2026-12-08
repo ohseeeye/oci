@@ -79,8 +79,16 @@ func (h *handler) routes() http.Handler {
 		return h.renderCatalog(w, r, "")
 	})
 	page("/_open", h.openReference)
+	var csrf *http.CrossOriginProtection
+	if h.allowManage || h.auth != nil {
+		csrf = http.NewCrossOriginProtection()
+	}
+	if h.auth != nil {
+		page("/_login", h.handleLoginPage)
+		router.Post("/_login", csrf.Handler(h.errHandler(h.handleLoginSubmit)).ServeHTTP)
+		router.Post("/_logout", csrf.Handler(h.errHandler(h.handleLogout)).ServeHTTP)
+	}
 	if h.allowManage {
-		csrf := http.NewCrossOriginProtection()
 		manage := func(pattern string, f HandleFuncE) {
 			router.Post(pattern, csrf.Handler(h.errHandler(f)).ServeHTTP)
 		}

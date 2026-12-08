@@ -39,7 +39,7 @@ func pushTestImage(t *testing.T, reg oci.Registry, repo string, tags ...string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return image, cfg
+	return image.Descriptor, cfg
 }
 func backendRequest(t *testing.T, h http.Handler, target string) string {
 	t.Helper()
