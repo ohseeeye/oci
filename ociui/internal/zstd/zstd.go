@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 // Copyright 2022 Google LLC All Rights Reserved.
 //
@@ -22,7 +22,7 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
 )
 
 // MagicHeader is the start of zstd files.

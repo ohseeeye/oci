@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package soci
 
@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/compress/flate"
+	"github.com/ohseeeye/oci/ociui/internal/forks/compress/flate"
 )
 
 type TOC struct {

@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
 )
 
 // fakeRegistry is a minimal OCI distribution registry implementation backed by

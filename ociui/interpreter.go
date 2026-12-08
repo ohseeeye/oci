@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ohseeeye/dreg/internal/explore/lexer"
+	"github.com/ohseeeye/oci/ociui/lexer"
 )
 
 func evalBytes(j string, b []byte) ([]byte, string, error) {

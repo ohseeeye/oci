@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -24,11 +24,11 @@ import (
 	"time"
 
 	"github.com/digitorus/timestamp"
-	httpserve "github.com/ohseeeye/dreg/internal/explore/internal/forks/http"
-	"github.com/ohseeeye/dreg/internal/explore/internal/gguf"
-	rendering "github.com/ohseeeye/dreg/internal/explore/internal/render"
-	"github.com/ohseeeye/dreg/internal/explore/internal/soci"
-	"github.com/ohseeeye/dreg/internal/explore/internal/xxd"
+	httpserve "github.com/ohseeeye/oci/ociui/internal/forks/http"
+	"github.com/ohseeeye/oci/ociui/internal/gguf"
+	rendering "github.com/ohseeeye/oci/ociui/internal/render"
+	"github.com/ohseeeye/oci/ociui/internal/soci"
+	"github.com/ohseeeye/oci/ociui/internal/xxd"
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ociref"
 	"golang.org/x/sync/errgroup"
@@ -47,8 +47,9 @@ var faviconSVG []byte
 var robotsTXT []byte
 
 type handler struct {
-	mux      http.Handler
-	registry oci.Registry
+	mux         http.Handler
+	registry    oci.Registry
+	allowManage bool
 
 	tocCache   cache
 	indexCache cache
@@ -58,19 +59,39 @@ type handler struct {
 	inflight map[string]*soci.Indexer
 }
 
-// New serves one registry. All references are repository-relative; the caller
-// owns backend construction, authentication, transport settings, and lifetime.
-// New panics if registry is nil.
+// Options configures optional ociui behavior.
+type Options struct {
+	// AllowManage enables opt-in registry management actions in the UI,
+	// including deleting tags, deleting manifests by digest, and retagging.
+	// Defaults to false (read-only).
+	AllowManage bool
+}
+
+// New serves one registry in read-only mode. All references are
+// repository-relative; the caller owns backend construction, authentication,
+// transport settings, and lifetime. New panics if registry is nil.
 func New(registry oci.Registry) http.Handler {
+	return NewWithOptions(registry, nil)
+}
+
+// NewWithOptions serves one registry with the provided options. A nil opts
+// uses the default read-only configuration. NewWithOptions panics if registry
+// is nil.
+func NewWithOptions(registry oci.Registry, opts *Options) http.Handler {
 	if registry == nil {
 		panic("explore: registry is required")
 	}
+	var allowManage bool
+	if opts != nil {
+		allowManage = opts.AllowManage
+	}
 	h := handler{
-		registry:   registry,
-		sawTags:    map[string][]string{},
-		inflight:   map[string]*soci.Indexer{},
-		tocCache:   buildTocCache(),
-		indexCache: buildIndexCache(),
+		registry:    registry,
+		allowManage: allowManage,
+		sawTags:     map[string][]string{},
+		inflight:    map[string]*soci.Indexer{},
+		tocCache:    buildTocCache(),
+		indexCache:  buildIndexCache(),
 	}
 
 	h.mux = gzipHandler(h.routes())
@@ -177,6 +198,9 @@ func (h *handler) renderRepo(w http.ResponseWriter, r *http.Request, repo string
 	if err := bodyTmpl.Execute(w, header); err != nil {
 		return err
 	}
+	if h.allowManage {
+		renderNotice(w, r)
+	}
 
 	output := &jsonOutputter{
 		w:     w,
@@ -201,6 +225,9 @@ func (h *handler) renderRepo(w http.ResponseWriter, r *http.Request, repo string
 	}
 	if err := renderJSON(output, b); err != nil {
 		return err
+	}
+	if h.allowManage && tags != nil {
+		renderRepoManage(w, repo, tags.Tags, r.URL.RequestURI())
 	}
 
 	fmt.Fprintf(w, footer)
@@ -259,7 +286,7 @@ func (h *handler) renderManifest(w http.ResponseWriter, r *http.Request, image s
 	header := h.manifestHeader(ref, desc.Descriptor)
 
 	u := *r.URL
-	if ref.Digest != "" {
+	if ref.Digest != "" && !h.allowManage {
 		// Allow this to be cached for an hour.
 		w.Header().Set("Cache-Control", "max-age=3600, immutable")
 	}
@@ -301,6 +328,10 @@ func (h *handler) renderManifest(w http.ResponseWriter, r *http.Request, image s
 
 	if err := bodyTmpl.Execute(w, header); err != nil {
 		return fmt.Errorf("bodyTmpl: %w", err)
+	}
+	if h.allowManage {
+		renderNotice(w, r)
+		renderManifestManage(w, ref, desc.Descriptor, r.URL.RequestURI())
 	}
 
 	if err := h.renderContent(w, r, ref, b, output, u); err != nil {

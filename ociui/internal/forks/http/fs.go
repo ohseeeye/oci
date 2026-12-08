@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 // Copyright 2009 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -31,9 +31,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/elf"
-	rendering "github.com/ohseeeye/dreg/internal/explore/internal/render"
-	"github.com/ohseeeye/dreg/internal/explore/internal/xxd"
+	"github.com/ohseeeye/oci/ociui/internal/forks/elf"
+	rendering "github.com/ohseeeye/oci/ociui/internal/render"
+	"github.com/ohseeeye/oci/ociui/internal/xxd"
 )
 
 const (

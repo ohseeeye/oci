@@ -1,17 +1,36 @@
-# Registry Explorer
+# ociui
 
-This is dreg's local copy of the dagdotdev Explorer. Support packages are scoped
-under `internal/explore/internal/`; no sibling checkout or local module replacement
-is required. See [UPSTREAM.md](UPSTREAM.md) for provenance, local changes, and
-license locations. The server imports `github.com/ohseeeye/dreg/internal/explore`.
+`ociui` provides an embeddable web UI (`http.Handler`) for browsing any
+`github.com/ohseeeye/oci` `oci.Registry`, adapted from the dagdotdev Explorer.
+Support packages are scoped under `ociui/internal/`; no sibling checkout or
+external replacement is required. See [UPSTREAM.md](UPSTREAM.md) for provenance,
+local changes, and license locations.
+
+This directory is a separate Go module (`github.com/ohseeeye/oci/ociui`) so the
+core OCI module stays standard-library-only at runtime.
 
 ## One required registry
 
-The explorer consumes one `github.com/ohseeeye/oci` `oci.Registry`:
+The UI consumes one `github.com/ohseeeye/oci` `oci.Registry`:
 
 ```go
-handler := explore.New(registry)
+handler := ociui.New(registry)
 ```
+
+`New` serves the registry in read-only mode. To enable opt-in tag/manifest
+management (delete tag, bulk delete tags, delete manifest by digest, and
+retag/rename), pass `Options{AllowManage: true}` to `NewWithOptions`:
+
+```go
+handler := ociui.NewWithOptions(registry, &ociui.Options{
+    AllowManage: true,
+})
+```
+
+Management routes live under `/_manage/...`, require `POST`, use a two-step
+server-rendered confirmation page for deletions (no JavaScript required), and
+are protected with `http.CrossOriginProtection`. They are not registered when
+`AllowManage` is false.
 
 `New` panics for a nil registry. The caller owns backend construction,
 authentication, transport settings, middleware, and backend lifetime. There is no
@@ -41,9 +60,9 @@ precedence over ambiguous repository names; append `/tags/list` to explicitly
 list a repository whose name itself ends in `/tags/list`.
 Explicit `/fs/`, merged `/layers/`, size, cache, and raw endpoints keep their paths
 and handlers.
-Their top-level namespaces and assets are reserved by the Explorer. In dreg,
-the outer `ociserver` router owns `/v2/...`, including its 404/405 responses;
-these requests never reach the Explorer fallback.
+Their top-level namespaces and assets are reserved by `ociui`. When mounted
+alongside `ociserver`, the outer `ociserver` router owns `/v2/...`, including
+its 404/405 responses; these requests never reach the UI fallback.
 
 Catalog GET forms submit to `/_open`, which validates the entered image or
 repository and redirects to its canonical path without requiring JavaScript.
@@ -95,10 +114,10 @@ An in-memory registry needs no HTTP server:
 
 ```go
 backend := ocimem.New() // Populate artifacts before browsing.
-handler := explore.New(backend)
+handler := ociui.New(backend)
 ```
 
-HTTP clients are constructed outside the explorer:
+HTTP clients are constructed outside `ociui`:
 
 ```go
 config, err := ociauth.Load(nil) // Optional; nil Config uses anonymous auth.
@@ -112,18 +131,14 @@ client, err := ociclient.New("ghcr.io", &ociclient.Options{
 if err != nil {
     return err
 }
-handler := explore.New(client)
+handler := ociui.New(client)
 ```
 
 `ociclient`, `ociauth`, and `ocimem` are packages in `github.com/ohseeeye/oci`.
-An OCI layout or middleware-composed registry can also be supplied directly.
-The explorer does not require an HTTP-specific capability or a client wrapper.
-
-dreg passes its configured SQLite backend directly to `explore.New`; the
-Explorer browses the same repositories as `/v2/`. It does not accept separate
-registry/authentication CLI flags. For other callers constructing an HTTP backend,
-configure transport, credentials, and user agent on `ociclient` before supplying
-it to the Explorer. The Explorer itself has no transport or user-agent options.
+An OCI layout, SQLite backend, or middleware-composed registry can also be
+supplied directly. `ociui` does not require an HTTP-specific capability or a
+client wrapper, and has no transport, authentication, or user-agent options of
+its own.
 
 ## Browsing and caching
 
@@ -168,10 +183,10 @@ Debug logging uses structured `log/slog` calls; the copied ggcr logging shim has
 been removed. HTTP compression uses the existing klauspost module with zstd
 explicitly disabled to retain the previous gzip-only response policy.
 
-Byte-size formatting belongs to the rendering layer: Explorer and the HTTP/archive
+Byte-size formatting belongs to the rendering layer: `ociui` and the HTTP/archive
 renderer share `internal/render.ByteSize`, using only the standard library. The
-Explorer package tree has no SQLite or `go-humanize` dependency; dreg's database
-backend is a caller-supplied implementation of `oci.Registry`, not a UI dependency.
+`ociui` module has no SQLite or `go-humanize` dependency; any storage backend is
+a caller-supplied implementation of `oci.Registry`, not a UI dependency.
 Readers compose standard I/O interfaces with their original closers; decoder and
 buffer owners retain explicit close/flush behavior rather than no-op closers.
 Directory-cache range readers close their underlying files. Streaming HTML escaping

@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/soci"
+	"github.com/ohseeeye/oci/ociui/internal/soci"
 )
 
 func TestExplorerDebugLogging(t *testing.T) {

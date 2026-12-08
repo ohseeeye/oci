@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -13,9 +13,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd"
-	httpserve "github.com/ohseeeye/dreg/internal/explore/internal/forks/http"
-	"github.com/ohseeeye/dreg/internal/explore/internal/soci"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	httpserve "github.com/ohseeeye/oci/ociui/internal/forks/http"
+	"github.com/ohseeeye/oci/ociui/internal/soci"
 	"github.com/ohseeeye/oci/pkg/ociref"
 )
 

@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/soci"
+	"github.com/ohseeeye/oci/ociui/internal/soci"
 )
 
 func TestDirCacheRangeReader(t *testing.T) {

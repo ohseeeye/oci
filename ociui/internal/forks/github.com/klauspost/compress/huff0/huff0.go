@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 // Package huff0 provides fast huffman encoding as used in zstd.
 //
@@ -12,7 +12,7 @@ import (
 	"math/bits"
 	"sync"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/fse"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/fse"
 )
 
 const (

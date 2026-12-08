@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 // Copyright 2020 Google LLC All Rights Reserved.
 //

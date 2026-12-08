@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package soci
 
@@ -12,10 +12,10 @@ import (
 
 	ogzip "compress/gzip"
 
-	kzstd "github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd"
+	kzstd "github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/gzip"
-	"github.com/ohseeeye/dreg/internal/explore/internal/zstd"
+	"github.com/ohseeeye/oci/ociui/internal/gzip"
+	"github.com/ohseeeye/oci/ociui/internal/zstd"
 )
 
 const (

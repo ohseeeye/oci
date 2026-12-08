@@ -180,7 +180,7 @@ func TestExplorerHTTPCompression(t *testing.T) {
 	for _, accept := range []string{"identity", "gzip", "zstd, gzip", "zstd"} {
 		t.Run(accept, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			req.Header.Set("User-Agent", "dreg-compression-test")
+			req.Header.Set("User-Agent", "ociui-compression-test")
 			req.Header.Set("Accept-Encoding", accept)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)

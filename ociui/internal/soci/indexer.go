@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package soci
 
@@ -11,12 +11,12 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
 
 	ogzip "compress/gzip"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/compress/flate"
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/compress/gzip"
+	"github.com/ohseeeye/oci/ociui/internal/forks/compress/flate"
+	"github.com/ohseeeye/oci/ociui/internal/forks/compress/gzip"
 	"golang.org/x/sync/errgroup"
 )
 

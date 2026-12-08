@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	rendering "github.com/ohseeeye/dreg/internal/explore/internal/render"
+	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
 	"github.com/ohseeeye/oci/pkg/ociref"

@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/soci"
+	"github.com/ohseeeye/oci/ociui/internal/soci"
 )
 
 type Cache interface {

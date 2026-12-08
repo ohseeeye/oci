@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 //go:build amd64 && !appengine && !noasm && gc
 // +build amd64,!appengine,!noasm,gc
@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/internal/cpuinfo"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/internal/cpuinfo"
 )
 
 // decompress4x_main_loop_x86 is an x86 assembler implementation

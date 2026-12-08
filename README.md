@@ -23,8 +23,8 @@ can restrict or route operations, and HTTP adapters connect registries to the
 OCI distribution protocol.
 
 The core module's library packages use only the Go standard library at runtime.
-`ocisqlite` is a separate Go module with a SQLite dependency; `cmd/ocisrv` also
-has its own module. External dependencies in the core module support tests.
+`ocisqlite` and `ociui` are separate Go modules with their own dependencies;
+`cmd/ocisrv` also has its own module. External dependencies in the core module support tests.
 
 ## Packages
 
@@ -37,6 +37,7 @@ has its own module. External dependencies in the core module support tests.
 | `ocimem` | Lightweight in-memory `oci.Registry` implementation, useful for testing and caching. |
 | `ocimiddleware` | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, and operation logging. |
 | [`ociserver`](./ociserver/README.md) | HTTP server that serves the OCI distribution protocol on top of any `oci.Registry`. |
+| [`ociui`](./ociui/README.md) | Embeddable web UI (`http.Handler`) for browsing repositories, manifests, blobs, referrers, tag history, and layer filesystems; a separate Go module. |
 | `ociunify` | Combines two registries into a single unified `oci.Registry`, with configurable read policy. |
 | `pkg/dockerhub` | Docker Hub hostnames for reference normalization, registry connections, and credential lookup. |
 | `pkg/mux` | General-purpose HTTP routing with path templates and middleware. |
@@ -269,14 +270,15 @@ Run the root module tests from the repository root:
 go test ./...
 ```
 
-The SQLite backend and server command have their own `go.mod`, so test them separately:
+The SQLite backend, web UI, and server command have their own `go.mod`, so test them separately:
 
 ```sh
 (cd ocisqlite && go test ./...)
+(cd ociui && go test ./...)
 (cd cmd/ocisrv && go test ./...)
 ```
 
-`task test` and `task lint` include both the core and SQLite modules.
+`task test` and `task lint` include the core, SQLite, and UI modules.
 
 Run the OCI distribution conformance tests with Docker installed and running:
 

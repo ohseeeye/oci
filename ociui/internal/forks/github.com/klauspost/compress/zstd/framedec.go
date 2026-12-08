@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 // Copyright 2019+ Klaus Post. All rights reserved.
 // License information can be found in the LICENSE file.
@@ -12,7 +12,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd/internal/xxhash"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd/internal/xxhash"
 )
 
 type frameDec struct {

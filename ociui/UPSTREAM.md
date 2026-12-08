@@ -1,9 +1,9 @@
-# Explorer source provenance
+# ociui source provenance
 
-`internal/explore` is a temporary local copy of
-[`github.com/jonjohnsonjr/dagdotdev/pkg/explore`](https://github.com/jonjohnsonjr/dagdotdev/tree/main/pkg/explore).
-The Explorer files, embedded assets, lexer, tests, and golden fixtures were
-already copied into dreg before its supporting packages were brought over.
+`ociui` is adapted from
+[`github.com/jonjohnsonjr/dagdotdev/pkg/explore`](https://github.com/jonjohnsonjr/dagdotdev/tree/main/pkg/explore)
+(originally imported via `github.com/ohseeeye/dreg/internal/explore` and then
+extracted into its own Go module `github.com/ohseeeye/oci/ociui`).
 
 The support code was copied on 2026-10-28 from the local dagdotdev working tree,
 whose HEAD was `ce53794b563b13072ead1bbce3a3ca820a30f972`.
@@ -12,25 +12,25 @@ claim that every file matches the committed upstream revision.
 
 ## Layout
 
-- `internal/explore`: registry Explorer and its embedded assets/tests.
-- `internal/explore/lexer`: query lexer used by the interpreter.
-- `internal/explore/internal/gguf`: GGUF model inspection.
-- `internal/explore/internal/gzip`, `zstd`: compressed-stream helpers.
-- `internal/explore/internal/render`: shared, standard-library-only presentation helpers.
-- `internal/explore/internal/xxd`: binary previews.
-- `internal/explore/internal/soci`: seekable archive indexing and filesystem reads.
-- `internal/explore/internal/forks`: the required HTTP, ELF, and gzip/flate/zstd
+- `ociui`: registry UI handler and its embedded assets/tests.
+- `ociui/lexer`: query lexer used by the interpreter.
+- `ociui/internal/gguf`: GGUF model inspection.
+- `ociui/internal/gzip`, `zstd`: compressed-stream helpers.
+- `ociui/internal/render`: shared, standard-library-only presentation helpers.
+- `ociui/internal/xxd`: binary previews.
+- `ociui/internal/soci`: seekable archive indexing and filesystem reads.
+- `ociui/internal/forks`: the required HTTP, ELF, and gzip/flate/zstd
   forks, including their transitive compression packages.
 
-Only the transitive package closure needed by Explorer and its tests was copied,
+Only the transitive package closure needed by `ociui` and its tests was copied,
 including platform-specific Go/assembly files and support-package tests. Other
 commands and unrelated dagdotdev packages were not imported.
 
 ## Local changes
 
 Imports previously rooted at `github.com/jonjohnsonjr/dagdotdev/pkg/explore`
-now point to `github.com/ohseeeye/dreg/internal/explore`. Other dagdotdev `../pkg`
-imports now point to `github.com/ohseeeye/dreg/internal/explore/internal/`.
+now point to `github.com/ohseeeye/oci/ociui`. Other dagdotdev `../pkg`
+imports now point to `github.com/ohseeeye/oci/ociui/internal/`.
 Modified Go files carry a relocation notice and retain existing copyright
 headers. Formatting was normalized with `gofmt`; no functionality was intentionally
 changed during relocation. Test golden files and embedded assets were retained.
@@ -185,12 +185,7 @@ The Docker runtime includes these notices under `/usr/share/licenses/dreg/`.
 ## Validation
 
 ```sh
+cd ociui
 go test -race ./...
 go vet ./...
-go build -o bin/dreg .
-docker build --target runtime -t dreg:runtime .
 ```
-
-The runtime target verifies a standalone container build without embedding the
-large snapshot collection. Omit `--target runtime` to build the normal image
-with `snapshots/repositories/` included. Neither build needs a sibling checkout.

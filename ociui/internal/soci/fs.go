@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package soci
 
@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	httpserve "github.com/ohseeeye/dreg/internal/explore/internal/forks/http"
+	httpserve "github.com/ohseeeye/oci/ociui/internal/forks/http"
 )
 
 // More than enough for FileServer to Peek at file contents.

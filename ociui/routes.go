@@ -79,6 +79,17 @@ func (h *handler) routes() http.Handler {
 		return h.renderCatalog(w, r, "")
 	})
 	page("/_open", h.openReference)
+	if h.allowManage {
+		csrf := http.NewCrossOriginProtection()
+		manage := func(pattern string, f HandleFuncE) {
+			router.Post(pattern, csrf.Handler(h.errHandler(f)).ServeHTTP)
+		}
+		manage("/_manage/confirm", h.handleManageConfirm)
+		manage("/_manage/delete-tag", h.handleDeleteTag)
+		manage("/_manage/delete-tags", h.handleDeleteTags)
+		manage("/_manage/delete-manifest", h.handleDeleteManifest)
+		manage("/_manage/retag", h.handleRetag)
+	}
 
 	// Mounted namespaces own their paths, including misses.
 	for _, route := range []struct {

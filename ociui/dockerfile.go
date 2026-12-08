@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	rendering "github.com/ohseeeye/dreg/internal/explore/internal/render"
+	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 	"github.com/ohseeeye/oci"
 )
 

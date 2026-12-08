@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package zstd
 
@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math/bits"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd/internal/xxhash"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd/internal/xxhash"
 )
 
 const (

@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 //go:build amd64 && !appengine && !noasm && gc
 // +build amd64,!appengine,!noasm,gc
@@ -8,7 +8,7 @@ package zstd
 import (
 	"fmt"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/internal/cpuinfo"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/internal/cpuinfo"
 )
 
 type decodeSyncAsmContext struct {

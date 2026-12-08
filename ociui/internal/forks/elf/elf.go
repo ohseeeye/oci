@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package elf
 
@@ -21,8 +21,8 @@ import (
 
 	"slices"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/zstd"
-	rendering "github.com/ohseeeye/dreg/internal/explore/internal/render"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/zstd"
+	rendering "github.com/ohseeeye/oci/ociui/internal/render"
 )
 
 const TooBig = 1 << 16

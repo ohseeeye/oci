@@ -14,17 +14,23 @@ tasks:
     cmds:
       - go test ./...
       - task: test:ocisqlite
+      - task: test:ociui
 
   test:ocisqlite:
     desc: Run the SQLite module tests
     dir: '{{.ROOT_DIR}}/ocisqlite'
     cmd: go test ./...
 
+  test:ociui:
+    desc: Run the UI module tests
+    dir: '{{.ROOT_DIR}}/ociui'
+    cmd: go test ./...
+
   lint:
     desc: Run golangci-lint inside a Docker container
     dir: .
     cmds:
-      - for: [".", "ocisqlite"]
+      - for: [".", "ocisqlite", "ociui"]
         cmd: >-
           docker run --rm
           -v {{.ROOT_DIR}}:/workspace
@@ -38,7 +44,7 @@ tasks:
     desc: Run golangci-lint with auto-fix inside a Docker container
     dir: .
     cmds:
-      - for: [".", "ocisqlite"]
+      - for: [".", "ocisqlite", "ociui"]
         cmd: >-
           docker run --rm
           -v {{.ROOT_DIR}}:/workspace

@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see UPSTREAM.md.
+// Modified for ociui: local imports; see UPSTREAM.md.
 
 package ociui
 
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	httpserve "github.com/ohseeeye/dreg/internal/explore/internal/forks/http"
+	httpserve "github.com/ohseeeye/oci/ociui/internal/forks/http"
 )
 
 // Lots of debugging that we don't want to compile into the binary.

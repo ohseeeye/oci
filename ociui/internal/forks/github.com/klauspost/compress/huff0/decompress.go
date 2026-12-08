@@ -1,4 +1,4 @@
-// Modified for dreg: local imports; see internal/explore/UPSTREAM.md.
+// Modified for ociui: local imports; see ociui/UPSTREAM.md.
 
 package huff0
 
@@ -8,7 +8,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/ohseeeye/dreg/internal/explore/internal/forks/github.com/klauspost/compress/fse"
+	"github.com/ohseeeye/oci/ociui/internal/forks/github.com/klauspost/compress/fse"
 )
 
 type dTable struct {
