@@ -56,7 +56,8 @@ func TestSharedContentAndPersistence(t *testing.T) {
 	r = &Registry{client: r.client, bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
 	got, err := r.ResolveTag(t.Context(), "example/app", "latest")
 	require.NoError(t, err)
-	require.Equal(t, desc, got)
+	require.Equal(t, desc.Descriptor, got)
+	require.Equal(t, []string{"latest", "v1"}, desc.Tags)
 	br, err := r.GetTag(t.Context(), "example/app", "latest")
 	require.Equal(t, data, readContent(t, br, err))
 	br, err = r.GetManifest(t.Context(), "example/app", desc.Digest)
@@ -133,7 +134,7 @@ func TestManifestReferencesAndReferrers(t *testing.T) {
 	require.ErrorIs(t, err, oci.ErrNameUnknown, "failed writes must roll back repository creation")
 	child, err := r.PushManifest(t.Context(), "source", data, m.MediaType, nil)
 	require.NoError(t, err)
-	index := oci.IndexOrManifest{SchemaVersion: 2, MediaType: oci.MediaTypeImageIndex, Manifests: []oci.Descriptor{child}}
+	index := oci.IndexOrManifest{SchemaVersion: 2, MediaType: oci.MediaTypeImageIndex, Manifests: []oci.Descriptor{child.Descriptor}}
 	idx, err := r.PushManifest(t.Context(), "source", manifestBytes(t, index), index.MediaType, nil)
 	require.NoError(t, err)
 	require.ErrorIs(t, r.DeleteManifest(t.Context(), "source", child.Digest), oci.ErrDenied)

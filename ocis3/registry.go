@@ -34,8 +34,7 @@ type Registry struct {
 	partSize       int
 }
 
-var _ oci.Registry = (*Registry)(nil)
-var _ oci.TagHistory = (*Registry)(nil)
+var _ oci.OhSeeEye = (*Registry)(nil)
 
 // New constructs a registry. The client configures credentials, region,
 // endpoint, and path-style addressing. S3 must support conditional PUTs,

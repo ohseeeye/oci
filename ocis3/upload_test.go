@@ -272,7 +272,7 @@ func TestHistoryFailureAndLostResponse(t *testing.T) {
 			history, err := collectHistory(t, r, "example", "latest")
 			require.NoError(t, err)
 			if after {
-				require.Equal(t, second, current)
+				require.Equal(t, second.Descriptor, current)
 				require.Len(t, history, 2)
 			} else {
 				require.Equal(t, first, current)

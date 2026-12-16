@@ -162,15 +162,15 @@ func (r *Registry) MountBlob(ctx context.Context, fromRepo, toRepo string, diges
 
 // PushManifest publishes a repository manifest, referrer entry, and each tag.
 // Objects are committed separately; multiple tags are not updated atomically.
-func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, mediaType string, params *oci.PushManifestParameters) (oci.Descriptor, error) {
+func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, mediaType string, params *oci.PushManifestParameters) (oci.TaggedDescriptor, error) {
 	if err := validateRepo(repo); err != nil {
-		return oci.Descriptor{}, err
+		return oci.TaggedDescriptor{}, err
 	}
 	if mediaType == "" || len(mediaType) > oci.MaxMediaTypeLen {
-		return oci.Descriptor{}, oci.ErrManifestInvalid
+		return oci.TaggedDescriptor{}, oci.ErrManifestInvalid
 	}
 	if len(data) > 4*1024*1024 {
-		return oci.Descriptor{}, oci.ErrManifestInvalid
+		return oci.TaggedDescriptor{}, oci.ErrManifestInvalid
 	}
 	data = slices.Clone(data)
 	digest := ocidigest.FromBytes(data)
@@ -183,29 +183,29 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	}
 	for _, tag := range tags {
 		if !ociref.IsValidTag(tag) {
-			return oci.Descriptor{}, oci.ErrNameInvalid
+			return oci.TaggedDescriptor{}, oci.ErrNameInvalid
 		}
 	}
 	if err := digest.Validate(); err != nil {
-		return oci.Descriptor{}, oci.ErrDigestInvalid
+		return oci.TaggedDescriptor{}, oci.ErrDigestInvalid
 	}
 	dw, err := ocidigest.NewWriter(nil, digest.Algorithm())
 	if err != nil {
-		return oci.Descriptor{}, err
+		return oci.TaggedDescriptor{}, err
 	}
 	if _, err := dw.Write(data); err != nil {
-		return oci.Descriptor{}, err
+		return oci.TaggedDescriptor{}, err
 	}
 	got, err := dw.Digest()
 	if err != nil {
-		return oci.Descriptor{}, err
+		return oci.TaggedDescriptor{}, err
 	}
 	if got != digest {
-		return oci.Descriptor{}, oci.ErrDigestInvalid
+		return oci.TaggedDescriptor{}, oci.ErrDigestInvalid
 	}
 	info, err := manifestInfoFromBytes(mediaType, data)
 	if err != nil {
-		return oci.Descriptor{}, fmt.Errorf("%w: %v", oci.ErrManifestInvalid, err)
+		return oci.TaggedDescriptor{}, fmt.Errorf("%w: %v", oci.ErrManifestInvalid, err)
 	}
 	for _, child := range info.children {
 		if !child.manifest && len(child.desc.URLs) > 0 {
@@ -218,51 +218,53 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 			desc, err = r.ResolveBlob(ctx, repo, child.desc.Digest)
 		}
 		if err != nil {
-			return oci.Descriptor{}, fmt.Errorf("%w: missing child %s: %v", oci.ErrManifestInvalid, child.desc.Digest, err)
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: missing child %s: %v", oci.ErrManifestInvalid, child.desc.Digest, err)
 		}
 		if desc.Size != child.desc.Size || (child.manifest && desc.MediaType != child.desc.MediaType) {
-			return oci.Descriptor{}, fmt.Errorf("%w: child descriptor mismatch", oci.ErrManifestInvalid)
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: child descriptor mismatch", oci.ErrManifestInvalid)
 		}
 	}
 	if err := r.ensureRepo(ctx, repo); err != nil {
-		return oci.Descriptor{}, err
+		return oci.TaggedDescriptor{}, err
 	}
 	key, err := r.manifestKey(repo, digest)
 	if err != nil {
-		return oci.Descriptor{}, err
+		return oci.TaggedDescriptor{}, err
 	}
 	if _, err := r.put(ctx, key, data, mediaType, "", true); err != nil {
 		if !conflict(err) {
-			return oci.Descriptor{}, err
+			return oci.TaggedDescriptor{}, err
 		}
 		existing, err := r.ResolveManifest(ctx, repo, digest)
 		if err != nil {
-			return oci.Descriptor{}, err
+			return oci.TaggedDescriptor{}, err
 		}
 		if existing.MediaType != mediaType {
-			return oci.Descriptor{}, fmt.Errorf("%w: manifest media type mismatch", oci.ErrDenied)
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: manifest media type mismatch", oci.ErrDenied)
 		}
 	}
 	desc := oci.Descriptor{Digest: digest, MediaType: mediaType, Size: int64(len(data))}
 	if info.subject != "" {
 		refKey, err := r.referrerKey(repo, info.subject, digest)
 		if err != nil {
-			return oci.Descriptor{}, err
+			return oci.TaggedDescriptor{}, err
 		}
 		ref := desc
 		ref.ArtifactType, ref.Annotations = info.artifactType, info.annotations
 		if _, err := r.putJSON(ctx, refKey, ref, "", true); err != nil && !conflict(err) {
-			return oci.Descriptor{}, err
+			return oci.TaggedDescriptor{}, err
 		}
 	}
 	historyDesc := desc
 	historyDesc.ArtifactType = info.artifactType
+	var committed []string
 	for _, tag := range tags {
 		if err := r.changeTag(ctx, repo, tag, historyDesc, oci.TagHistoryEventCreated, ""); err != nil {
-			return oci.Descriptor{}, err
+			return oci.TaggedDescriptor{Descriptor: desc, Tags: committed}, err
 		}
+		committed = append(committed, tag)
 	}
-	return desc, nil
+	return oci.TaggedDescriptor{Descriptor: desc, Tags: committed}, nil
 }
 
 func (r *Registry) referrerKey(repo string, subject, digest oci.Digest) (string, error) {
