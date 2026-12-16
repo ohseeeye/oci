@@ -1,24 +1,23 @@
 package ocis3
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
-	"strings"
-	"time"
+	"strconv"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
 	"github.com/ohseeeye/oci/pkg/ociref"
+	pail "github.com/ohseeeye/pail-go"
 )
 
-// PushBlob verifies the expected size and digest before completing a multipart
-// object. Repository membership is published only after content is committed.
+// PushBlob verifies the expected size and digest before committing the object.
+// Repository membership is published only after content is committed.
 func (r *Registry) PushBlob(ctx context.Context, repo string, desc oci.Descriptor, content io.Reader) (oci.Descriptor, error) {
 	if err := validateRepo(repo); err != nil {
 		return oci.Descriptor{}, err
@@ -36,69 +35,46 @@ func (r *Registry) PushBlob(ctx context.Context, repo string, desc oci.Descripto
 	return r.storeBlob(ctx, repo, desc, content, dw)
 }
 
-// storeBlob assembles and publishes content. A nil digester is only used for
+// storeBlob streams content into a pail ObjectWriter and publishes it only
+// after size and digest checks succeed. A nil digester is only used for
 // immutable upload chunks whose digest was verified from committed hash state.
 func (r *Registry) storeBlob(ctx context.Context, repo string, desc oci.Descriptor, content io.Reader, dw *ocidigest.Writer) (oci.Descriptor, error) {
 	key, err := r.blobKey(desc.Digest)
 	if err != nil {
 		return oci.Descriptor{}, err
 	}
-	buf := make([]byte, r.partSize)
-	var uploadID string
-	var parts []types.CompletedPart
-	var size int64
-	defer func() {
-		if uploadID != "" {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			_, _ = r.client.AbortMultipartUpload(cleanupCtx, &s3.AbortMultipartUploadInput{Bucket: aws.String(r.bucket), Key: aws.String(key), UploadId: aws.String(uploadID)})
-		}
-	}()
+	w, err := r.bucket.OpenWriter(ctx, key, &pail.WriterOptions{
+		ContentType: "application/octet-stream",
+		IfNoneMatch: "*",
+		PartSize:    r.partSize,
+		Concurrency: r.concurrency,
+	})
+	if err != nil {
+		return oci.Descriptor{}, err
+	}
+	defer func() { _ = w.Cancel() }()
+
+	var dst io.Writer = w
+	if dw != nil {
+		dst = io.MultiWriter(w, dw)
+	}
 	source := contextReader{ctx: ctx, reader: content}
-	for {
-		n, readErr := io.ReadFull(source, buf)
-		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-			return oci.Descriptor{}, readErr
-		}
-		if n > 0 {
-			if int64(n) > desc.Size-size {
-				return oci.Descriptor{}, oci.ErrSizeInvalid
-			}
-			size += int64(n)
-			if dw != nil {
-				if _, err := dw.Write(buf[:n]); err != nil {
-					return oci.Descriptor{}, err
-				}
-			}
-			if uploadID == "" {
-				out, err := r.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(r.bucket), Key: aws.String(key), ContentType: aws.String("application/octet-stream")})
-				if err != nil {
-					return oci.Descriptor{}, err
-				}
-				uploadID = aws.ToString(out.UploadId)
-				if uploadID == "" {
-					return oci.Descriptor{}, fmt.Errorf("missing multipart upload ID")
-				}
-			}
-			if len(parts) >= 10000 {
-				return oci.Descriptor{}, fmt.Errorf("blob exceeds configured multipart capacity")
-			}
-			number := int32(len(parts) + 1)
-			out, err := r.client.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String(r.bucket), Key: aws.String(key), UploadId: aws.String(uploadID), PartNumber: aws.Int32(number), ContentLength: aws.Int64(int64(n)), Body: bytes.NewReader(buf[:n])})
-			if err != nil {
-				return oci.Descriptor{}, err
-			}
-			parts = append(parts, types.CompletedPart{PartNumber: aws.Int32(number), ETag: out.ETag})
-		}
-		if readErr != nil {
-			break
-		}
+	buf := make([]byte, 256*1024)
+	written, err := io.CopyBuffer(dst, io.LimitReader(source, desc.Size), buf)
+	if err != nil {
+		return oci.Descriptor{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return oci.Descriptor{}, err
 	}
-	if size != desc.Size {
+	if written != desc.Size {
 		return oci.Descriptor{}, oci.ErrSizeInvalid
+	}
+	var extra [1]byte
+	if n, probeErr := source.Read(extra[:]); n > 0 {
+		return oci.Descriptor{}, oci.ErrSizeInvalid
+	} else if probeErr != nil && probeErr != io.EOF {
+		return oci.Descriptor{}, probeErr
 	}
 	if dw != nil {
 		digest, err := dw.Digest()
@@ -109,20 +85,13 @@ func (r *Registry) storeBlob(ctx context.Context, repo string, desc oci.Descript
 			return oci.Descriptor{}, oci.ErrDigestInvalid
 		}
 	}
-	if uploadID == "" {
-		_, err = r.put(ctx, key, nil, "application/octet-stream", "", true)
-	} else {
-		_, err = r.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String(r.bucket), Key: aws.String(key), UploadId: aws.String(uploadID), MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}, IfNoneMatch: aws.String("*")})
-		if err == nil {
-			uploadID = ""
-		}
-	}
+	_, err = w.Commit()
 	if conflict(err) {
-		out, headErr := r.head(ctx, key)
+		info, headErr := r.head(ctx, key)
 		if headErr != nil {
 			return oci.Descriptor{}, headErr
 		}
-		if aws.ToInt64(out.ContentLength) != desc.Size {
+		if info.Size != desc.Size {
 			return oci.Descriptor{}, oci.ErrSizeInvalid
 		}
 	} else if err != nil {
@@ -175,7 +144,12 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	data = slices.Clone(data)
 	digest := ocidigest.FromBytes(data)
 	var tags []string
+	var ifMatch string
 	if params != nil {
+		ifMatch = params.IfMatch
+		if ifMatch != "" && len(params.Tags) != 1 {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match requires exactly one tag", oci.ErrManifestInvalid)
+		}
 		if params.Digest != "" {
 			digest = params.Digest
 		}
@@ -207,21 +181,35 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	if err != nil {
 		return oci.TaggedDescriptor{}, fmt.Errorf("%w: %v", oci.ErrManifestInvalid, err)
 	}
-	for _, child := range info.children {
-		if !child.manifest && len(child.desc.URLs) > 0 {
-			continue
-		}
-		var desc oci.Descriptor
-		if child.manifest {
-			desc, err = r.ResolveManifest(ctx, repo, child.desc.Digest)
-		} else {
-			desc, err = r.ResolveBlob(ctx, repo, child.desc.Digest)
-		}
+	if ifMatch != "" {
+		current, err := r.ResolveTag(ctx, repo, tags[0])
 		if err != nil {
-			return oci.TaggedDescriptor{}, fmt.Errorf("%w: missing child %s: %v", oci.ErrManifestInvalid, child.desc.Digest, err)
+			if errors.Is(err, oci.ErrNameUnknown) || errors.Is(err, oci.ErrManifestUnknown) {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+			}
+			return oci.TaggedDescriptor{}, err
 		}
-		if desc.Size != child.desc.Size || (child.manifest && desc.MediaType != child.desc.MediaType) {
-			return oci.TaggedDescriptor{}, fmt.Errorf("%w: child descriptor mismatch", oci.ErrManifestInvalid)
+		if ifMatch != strconv.Quote(current.Digest.String()) {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+		}
+	}
+	if !r.allowSparseManifests {
+		for _, child := range info.children {
+			if !child.manifest && len(child.desc.URLs) > 0 {
+				continue
+			}
+			var desc oci.Descriptor
+			if child.manifest {
+				desc, err = r.ResolveManifest(ctx, repo, child.desc.Digest)
+			} else {
+				desc, err = r.ResolveBlob(ctx, repo, child.desc.Digest)
+			}
+			if err != nil {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: missing child %s: %v", oci.ErrManifestInvalid, child.desc.Digest, err)
+			}
+			if desc.Size != child.desc.Size || (child.manifest && desc.MediaType != child.desc.MediaType) {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: child descriptor mismatch", oci.ErrManifestInvalid)
+			}
 		}
 	}
 	if err := r.ensureRepo(ctx, repo); err != nil {
@@ -245,7 +233,7 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	}
 	desc := oci.Descriptor{Digest: digest, MediaType: mediaType, Size: int64(len(data))}
 	if info.subject != "" {
-		refKey, err := r.referrerKey(repo, info.subject, digest)
+		refKey, err := r.referrerKey(repo, info.subject, info.artifactType, digest)
 		if err != nil {
 			return oci.TaggedDescriptor{}, err
 		}
@@ -259,7 +247,7 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	historyDesc.ArtifactType = info.artifactType
 	var committed []string
 	for _, tag := range tags {
-		if err := r.changeTag(ctx, repo, tag, historyDesc, oci.TagHistoryEventCreated, ""); err != nil {
+		if err := r.changeTag(ctx, repo, tag, historyDesc, oci.TagHistoryEventCreated, "", ifMatch); err != nil {
 			return oci.TaggedDescriptor{Descriptor: desc, Tags: committed}, err
 		}
 		committed = append(committed, tag)
@@ -267,7 +255,24 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	return oci.TaggedDescriptor{Descriptor: desc, Tags: committed}, nil
 }
 
-func (r *Registry) referrerKey(repo string, subject, digest oci.Digest) (string, error) {
+func artifactTypeKey(artifactType string) string {
+	sum := sha256.Sum256([]byte(artifactType))
+	return hex.EncodeToString(sum[:])
+}
+
+func (r *Registry) referrerPrefix(repo string, subject oci.Digest, artifactType string) (string, error) {
+	subjectKey, err := digestKey(subject)
+	if err != nil {
+		return "", err
+	}
+	prefix := r.repoKey(repo, "_referrers/"+subjectKey+"/")
+	if artifactType != "" {
+		prefix += artifactTypeKey(artifactType) + "/"
+	}
+	return prefix, nil
+}
+
+func (r *Registry) referrerKey(repo string, subject oci.Digest, artifactType string, digest oci.Digest) (string, error) {
 	subjectKey, err := digestKey(subject)
 	if err != nil {
 		return "", err
@@ -276,5 +281,5 @@ func (r *Registry) referrerKey(repo string, subject, digest oci.Digest) (string,
 	if err != nil {
 		return "", err
 	}
-	return r.repoKey(repo, "_referrers/"+strings.TrimSuffix(subjectKey, "/")+"/"+key), nil
+	return r.repoKey(repo, "_referrers/"+subjectKey+"/"+artifactTypeKey(artifactType)+"/"+key), nil
 }

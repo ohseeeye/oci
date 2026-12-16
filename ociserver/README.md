@@ -277,7 +277,7 @@ the quoted manifest digest. Manifest PUT also returns this ETag.
 
 A PUT to a single tag can send that value in `If-Match`. The server passes it to
 `oci.PushManifestParameters.IfMatch`; supporting backends compare and update the
-tag atomically. `ocimem`, `ocilayout`, and `ocisqlite` support this condition.
+tag atomically. `ocimem`, `ocilayout`, `ocisqlite`, and `ocis3` support this condition.
 A mismatch returns HTTP `400` with `MANIFEST_INVALID`. Without the header,
 ordinary unconditional pushes continue to work.
 

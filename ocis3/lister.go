@@ -34,7 +34,7 @@ func (r *Registry) Tags(ctx context.Context, repo string, params *oci.TagsParame
 		count := 0
 		err := r.list(ctx, prefix, prefix+p.StartAfter, func(key string) (bool, error) {
 			tag := strings.TrimPrefix(key, prefix)
-			_, err := r.ResolveTag(ctx, repo, tag)
+			_, err := r.resolveTag(ctx, repo, tag)
 			if errors.Is(err, oci.ErrManifestUnknown) {
 				return true, nil
 			}
@@ -57,7 +57,7 @@ func (r *Registry) Referrers(ctx context.Context, repo string, digest oci.Digest
 		artifactType = params.ArtifactType
 	}
 	return func(yield func(oci.Descriptor, error) bool) {
-		key, err := digestKey(digest)
+		prefix, err := r.referrerPrefix(repo, digest, artifactType)
 		if err == nil {
 			err = r.checkRepo(ctx, repo)
 		}
@@ -65,7 +65,7 @@ func (r *Registry) Referrers(ctx context.Context, repo string, digest oci.Digest
 			yield(oci.Descriptor{}, err)
 			return
 		}
-		err = r.list(ctx, r.repoKey(repo, "_referrers/"+key+"/"), "", func(key string) (bool, error) {
+		err = r.list(ctx, prefix, "", func(key string) (bool, error) {
 			var desc oci.Descriptor
 			if _, err := r.getJSON(ctx, key, &desc); err != nil {
 				if missing(err) {
@@ -76,7 +76,7 @@ func (r *Registry) Referrers(ctx context.Context, repo string, digest oci.Digest
 			if artifactType != "" && artifactType != desc.ArtifactType {
 				return true, nil
 			}
-			if _, err := r.ResolveManifest(ctx, repo, desc.Digest); err != nil {
+			if _, err := r.resolveManifest(ctx, repo, desc.Digest); err != nil {
 				if errors.Is(err, oci.ErrManifestUnknown) {
 					return true, nil
 				}

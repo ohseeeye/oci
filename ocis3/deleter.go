@@ -19,7 +19,7 @@ func (r *Registry) referenced(ctx context.Context, repo string, digest oci.Diges
 		if !ok {
 			return false, fmt.Errorf("invalid manifest key")
 		}
-		br, err := r.GetManifest(ctx, repo, oci.Digest(alg+":"+hash))
+		br, err := r.getManifest(ctx, repo, oci.Digest(alg+":"+hash))
 		if errors.Is(err, oci.ErrManifestUnknown) {
 			return true, nil
 		}
@@ -49,8 +49,10 @@ func (r *Registry) DeleteBlob(ctx context.Context, repo string, digest oci.Diges
 	if _, err := r.ResolveBlob(ctx, repo, digest); err != nil {
 		return err
 	}
-	if err := r.referenced(ctx, repo, digest, false); err != nil {
-		return err
+	if !r.allowSparseManifests {
+		if err := r.referenced(ctx, repo, digest, false); err != nil {
+			return err
+		}
 	}
 	key, err := r.membershipKey(repo, digest)
 	if err != nil {
@@ -75,13 +77,15 @@ func (r *Registry) DeleteManifest(ctx context.Context, repo string, digest oci.D
 	if err != nil {
 		return err
 	}
-	if err := r.referenced(ctx, repo, digest, true); err != nil {
-		return err
+	if !r.allowSparseManifests {
+		if err := r.referenced(ctx, repo, digest, true); err != nil {
+			return err
+		}
 	}
 	// Clear pointers before removing bytes so failure leaves a retryable manifest.
 	prefix := r.repoKey(repo, "_tags/")
 	err = r.list(ctx, prefix, "", func(key string) (bool, error) {
-		return true, r.changeTag(ctx, repo, strings.TrimPrefix(key, prefix), oci.Descriptor{}, oci.TagHistoryEventDeleted, digest)
+		return true, r.changeTag(ctx, repo, strings.TrimPrefix(key, prefix), oci.Descriptor{}, oci.TagHistoryEventDeleted, digest, "")
 	})
 	if err != nil {
 		return err
@@ -91,7 +95,7 @@ func (r *Registry) DeleteManifest(ctx context.Context, repo string, digest oci.D
 		return err
 	}
 	if info.subject != "" {
-		ref, err := r.referrerKey(repo, info.subject, digest)
+		ref, err := r.referrerKey(repo, info.subject, info.artifactType, digest)
 		if err != nil {
 			return err
 		}
@@ -110,5 +114,5 @@ func (r *Registry) DeleteTag(ctx context.Context, repo, tag string) error {
 	if err := r.checkRepo(ctx, repo); err != nil {
 		return err
 	}
-	return r.changeTag(ctx, repo, tag, oci.Descriptor{}, oci.TagHistoryEventDeleted, "")
+	return r.changeTag(ctx, repo, tag, oci.Descriptor{}, oci.TagHistoryEventDeleted, "", "")
 }

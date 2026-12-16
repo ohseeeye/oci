@@ -5,17 +5,20 @@ package ocis3
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/ohseeeye/oci/internal/conformance"
+	"github.com/ohseeeye/oci/internal/ocitest"
+	"github.com/ohseeeye/oci/ociserver"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
+	pail "github.com/ohseeeye/pail-go"
+	"github.com/ohseeeye/pail-go/auth"
 	"github.com/stretchr/testify/require"
 )
 
@@ -71,12 +74,19 @@ func minioRegistry(t *testing.T) *Registry {
 	if !ready {
 		t.Fatal("MinIO did not become ready")
 	}
-	client := s3.New(s3.Options{Region: "us-east-1", BaseEndpoint: aws.String(endpoint), UsePathStyle: true, Credentials: credentials.NewStaticCredentialsProvider("oci-test", "oci-test-password", ""), RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
-	bucket := "oci-test-" + newID()
-	if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); err != nil {
+	client, err := pail.New(&pail.Options{
+		Endpoint:  endpoint,
+		PathStyle: true,
+		Auth:      auth.StaticSigV4("oci-test", "oci-test-password", "", "us-east-1"),
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(client, bucket, nil)
+	bucket := "oci-test-" + newID()
+	if err := client.CreateBucket(ctx, bucket); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(client.Bucket(bucket), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +101,7 @@ func TestS3Integration(t *testing.T) {
 	exerciseUploads(t, r)
 	desc := pushTaggedIndex(t, r, "history", "latest", "first")
 	// Separate clients/registry instances must coordinate solely through S3.
-	other := &Registry{client: r.client, bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
+	other := &Registry{bucket: r.bucket, prefix: r.prefix, partSize: r.partSize, concurrency: r.concurrency}
 	if err := other.DeleteTag(t.Context(), "history", "latest"); err != nil {
 		t.Fatal(err)
 	}
@@ -124,5 +134,48 @@ func TestS3Integration(t *testing.T) {
 		require.NoError(t, err)
 		br, err := r.GetBlob(t.Context(), "large", desc.Digest)
 		require.Equal(t, data, readContent(t, br, err))
+	})
+	t.Run("conditional manifest push", func(t *testing.T) {
+		isolated := &Registry{bucket: r.bucket, prefix: "conditional/v1/", partSize: r.partSize, concurrency: r.concurrency}
+		ocitest.CheckConditionalManifestPush(t, isolated)
+	})
+	t.Run("sparse manifests", func(t *testing.T) {
+		sparse := &Registry{bucket: r.bucket, prefix: "sparse/v1/", partSize: r.partSize, concurrency: r.concurrency, allowSparseManifests: true}
+		ocitest.CheckSparseManifests(t, sparse)
+	})
+	t.Run("presigned blob redirect", func(t *testing.T) {
+		redirectReg := &Registry{bucket: r.bucket, prefix: r.prefix, partSize: r.partSize, concurrency: r.concurrency, redirectTTL: 5 * time.Minute}
+		blob := pushBlob(t, redirectReg, "redirect", "0123456789abcdef")
+		handler, err := ociserver.New(redirectReg, nil)
+		require.NoError(t, err)
+
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/redirect/blobs/"+blob.Digest.String(), nil))
+		require.Equal(t, http.StatusTemporaryRedirect, rec.Code)
+		location := rec.Header().Get("Location")
+		require.NotEmpty(t, location)
+
+		// Follow presigned URL directly against MinIO without credentials.
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, location, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, "0123456789abcdef", string(body))
+
+		// Verify byte-range reads work directly against the presigned URL.
+		rangeReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, location, nil)
+		require.NoError(t, err)
+		rangeReq.Header.Set("Range", "bytes=4-9")
+		rangeResp, err := http.DefaultClient.Do(rangeReq)
+		require.NoError(t, err)
+		rangeBody, err := io.ReadAll(rangeResp.Body)
+		require.NoError(t, rangeResp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusPartialContent, rangeResp.StatusCode)
+		require.Equal(t, "456789", string(rangeBody))
 	})
 }

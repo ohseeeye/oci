@@ -3,6 +3,7 @@ module github.com/ohseeeye/oci
 go 1.25.0
 
 require (
+	github.com/ohseeeye/pail-go v0.0.2
 	github.com/rogpeppe/go-internal v1.14.1
 	github.com/stretchr/testify v1.11.1
 )

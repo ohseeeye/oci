@@ -8,10 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
+	pail "github.com/ohseeeye/pail-go"
 )
 
 type uploadChunk struct {
@@ -272,9 +271,14 @@ func (w *blobWriter) Commit(digest oci.Digest) (oci.Descriptor, error) {
 }
 
 func (w *blobWriter) cleanup(ctx context.Context) {
-	for _, chunk := range w.state.Chunks {
-		_ = w.registry.remove(ctx, chunk.Key)
+	if len(w.state.Chunks) == 0 {
+		return
 	}
+	keys := make([]string, len(w.state.Chunks))
+	for i, chunk := range w.state.Chunks {
+		keys[i] = chunk.Key
+	}
+	_, _ = w.registry.bucket.DeleteMany(ctx, keys, &pail.DeleteOptions{FallbackSingleDelete: true})
 }
 
 func (w *blobWriter) Cancel() error {
@@ -338,13 +342,13 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 			if len(chunk.Key) <= len(c.prefix) || chunk.Key[:len(c.prefix)] != c.prefix || !validID(chunk.Key[len(c.prefix):]) || chunk.Size <= 0 || chunk.ETag == "" {
 				return 0, fmt.Errorf("invalid upload chunk")
 			}
-			out, err := c.registry.client.GetObject(c.ctx, &s3.GetObjectInput{Bucket: aws.String(c.registry.bucket), Key: aws.String(chunk.Key), IfMatch: aws.String(chunk.ETag)})
+			reader, err := c.registry.bucket.Get(c.ctx, chunk.Key, &pail.GetOptions{IfMatch: chunk.ETag})
 			if err != nil {
 				return 0, err
 			}
-			c.body = out.Body
+			c.body = reader
 			c.remaining = chunk.Size
-			if aws.ToInt64(out.ContentLength) != chunk.Size {
+			if reader.Info().Size != chunk.Size {
 				_ = c.Close()
 				return 0, fmt.Errorf("upload chunk size mismatch")
 			}

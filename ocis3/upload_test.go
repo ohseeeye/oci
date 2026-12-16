@@ -37,7 +37,7 @@ func exerciseUpload(t *testing.T, r *Registry, alg ocidigest.Algorithm) {
 	require.NoError(t, err)
 	require.Equal(t, 5, n)
 	require.NoError(t, w.Close())
-	second := &Registry{client: r.client, bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
+	second := &Registry{bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
 	_, err = second.PushBlobChunkedResume(t.Context(), "wrong", w.ID(), -1, 3)
 	require.ErrorIs(t, err, oci.ErrBlobUploadUnknown)
 	_, err = second.PushBlobChunkedResume(t.Context(), "uploads", w.ID(), 4, 3)
@@ -77,7 +77,7 @@ func TestUploadResume(t *testing.T) { exerciseUploads(t, newRegistry(t)) }
 
 func TestUploadCreationFailure(t *testing.T) {
 	r := newRegistry(t)
-	r.client.(*memoryObjects).failSuffix = "/session"
+	r.bucket.(*memoryObjects).failSuffix = "/session"
 	w, err := r.PushBlobChunked(t.Context(), "example", 0)
 	require.ErrorContains(t, err, "injected PUT failure")
 	require.Nil(t, w, "an upload writer requires a successfully persisted session")
@@ -116,7 +116,7 @@ func TestUploadDigestStateAtomicity(t *testing.T) {
 	require.NoError(t, w.Close())
 	before := storedSession(t, r, "example", w.ID())
 	assertSessionDigest(t, before, prefix)
-	m := r.client.(*memoryObjects)
+	m := r.bucket.(*memoryObjects)
 	require.Zero(t, m.chunkGETs, "digest restoration must not read chunk bytes")
 	w, err = r.PushBlobChunkedResume(t.Context(), "example", w.ID(), -1, 131)
 	require.NoError(t, err)
@@ -137,7 +137,7 @@ func TestUploadDigestStateAtomicity(t *testing.T) {
 	require.ErrorIs(t, err, oci.ErrDigestInvalid)
 	require.Equal(t, committed, storedSession(t, r, "example", w.ID()))
 	require.Zero(t, m.chunkGETs, "bad digests must be rejected from persisted state before reading chunks")
-	require.Zero(t, m.multipartStarts)
+	require.Zero(t, m.writerOpens)
 	_, err = w.Commit(digestBytes(t, content, ocidigest.SHA512))
 	require.NoError(t, err)
 	require.Equal(t, len(committed.Chunks), m.chunkGETs, "assembly reads committed chunks once and skips orphan chunks")
@@ -168,7 +168,7 @@ func TestUploadRejectsInvalidDigestState(t *testing.T) {
 			require.NoError(t, err)
 			_, err = r.PushBlobChunkedResume(t.Context(), "example", w.ID(), -1, 0)
 			require.ErrorIs(t, err, oci.ErrBlobUploadInvalid)
-			require.Zero(t, r.client.(*memoryObjects).chunkGETs, "invalid states are rejected without a legacy rehash fallback")
+			require.Zero(t, r.bucket.(*memoryObjects).chunkGETs, "invalid states are rejected without a legacy rehash fallback")
 		})
 	}
 }
@@ -200,14 +200,14 @@ func TestUploadDigestStateCommitRetry(t *testing.T) {
 	digest := digestBytes(t, data, ocidigest.SHA512)
 	key, err := r.membershipKey("example", digest)
 	require.NoError(t, err)
-	r.client.(*memoryObjects).failKey = key
+	r.bucket.(*memoryObjects).failKey = key
 	_, err = w.Commit(digest)
 	require.ErrorContains(t, err, "injected PUT failure")
 	session := storedSession(t, r, "example", w.ID())
 	require.Equal(t, "committing", session.Status)
 	require.Equal(t, digest, session.Digest)
 	assertSessionDigest(t, session, data)
-	other := &Registry{client: r.client, bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
+	other := &Registry{bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
 	w, err = other.PushBlobChunkedResume(t.Context(), "example", w.ID(), -1, 3)
 	require.NoError(t, err)
 	_, err = w.Write([]byte("extra"))
@@ -229,7 +229,7 @@ func exerciseConcurrentTags(t *testing.T, r *Registry) {
 	errs := make(chan error, 12)
 	for i := range 12 {
 		wg.Go(func() {
-			other := &Registry{client: r.client, bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
+			other := &Registry{bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
 			data := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[],"annotations":{"version":%q}}`, oci.MediaTypeImageIndex, fmt.Sprint(i)))
 			_, err := other.PushManifest(t.Context(), "concurrent", data, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}})
 			errs <- err
@@ -257,7 +257,7 @@ func TestHistoryFailureAndLostResponse(t *testing.T) {
 		t.Run(fmt.Sprintf("after=%t", after), func(t *testing.T) {
 			r := newRegistry(t)
 			first := pushTaggedIndex(t, r, "example", "latest", "first")
-			m := r.client.(*memoryObjects)
+			m := r.bucket.(*memoryObjects)
 			m.failKey = r.repoKey("example", "_tags/latest")
 			m.failAfter = after
 			data := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[],"annotations":{"version":"second"}}`, oci.MediaTypeImageIndex))
@@ -286,7 +286,7 @@ func TestUploadLostResponse(t *testing.T) {
 	r := newRegistry(t)
 	w, err := r.PushBlobChunked(t.Context(), "example", 4)
 	require.NoError(t, err)
-	m := r.client.(*memoryObjects)
+	m := r.bucket.(*memoryObjects)
 	m.failKey = r.repoKey("example", "_uploads/"+w.ID()+"/session")
 	m.failAfter = true
 	m.failPrecondition = true
@@ -304,7 +304,7 @@ func TestUploadLostResponse(t *testing.T) {
 func TestTagLostResponseAfterSDKRetry(t *testing.T) {
 	r := newRegistry(t)
 	pushTaggedIndex(t, r, "example", "latest", "first")
-	m := r.client.(*memoryObjects)
+	m := r.bucket.(*memoryObjects)
 	m.failKey = r.repoKey("example", "_tags/latest")
 	m.failAfter, m.failPrecondition = true, true
 	second := pushTaggedIndex(t, r, "example", "latest", "second")

@@ -10,11 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/smithy-go"
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ociref"
+	pail "github.com/ohseeeye/pail-go"
 )
 
 // Options configures the registry's object namespace and multipart transfers.
@@ -23,28 +23,44 @@ type Options struct {
 	Prefix string
 	// PartSize defaults to 8 MiB and must be between 5 MiB and 64 MiB.
 	PartSize int
+	// Concurrency controls parallel multipart part uploads for direct pushes
+	// and upload assembly. Zero or 1 uploads parts sequentially.
+	Concurrency int
+	// AllowSparseManifests permits pushing manifests before their referenced
+	// child blobs or manifests exist and permits deleting referenced content
+	// independently. Manifest structure, descriptors, and digests are still
+	// validated.
+	AllowSparseManifests bool
+	// RedirectTTL enables presigned S3 GET URL redirects in [Registry.Redirect]
+	// (satisfying ociserver.Redirecter) when positive. Zero disables redirects
+	// so blob downloads stream through the registry server.
+	RedirectTTL time.Duration
 }
 
 // Registry implements [oci.Registry] and the experimental [oci.TagHistory].
-// The caller owns the S3 client and bucket, which must already exist.
+// The caller owns the pail bucket handle, which must refer to an existing bucket.
 type Registry struct {
 	*oci.Funcs
-	client         objectClient
-	bucket, prefix string
-	partSize       int
+	bucket               objectClient
+	prefix               string
+	partSize             int
+	concurrency          int
+	allowSparseManifests bool
+	redirectTTL          time.Duration
 }
 
 var _ oci.OhSeeEye = (*Registry)(nil)
 
-// New constructs a registry. The client configures credentials, region,
-// endpoint, and path-style addressing. S3 must support conditional PUTs,
-// conditional multipart completion, conditional/range GETs, and consistent listing.
-func New(client *s3.Client, bucket string, opts *Options) (*Registry, error) {
-	if client == nil {
-		return nil, fmt.Errorf("S3 client must not be nil")
+// New constructs a registry backed by a pail bucket. The bucket's client
+// configures credentials, endpoint, addressing style, and retries. The object
+// store must support conditional PUTs, conditional multipart completion,
+// conditional/range GETs, and consistent listing.
+func New(bucket *pail.Bucket, opts *Options) (*Registry, error) {
+	if bucket == nil {
+		return nil, fmt.Errorf("bucket must not be nil")
 	}
-	if bucket == "" {
-		return nil, fmt.Errorf("bucket must not be empty")
+	if bucket.Name() == "" {
+		return nil, fmt.Errorf("bucket name must not be empty")
 	}
 	var o Options
 	if opts != nil {
@@ -60,16 +76,29 @@ func New(client *s3.Client, bucket string, opts *Options) (*Registry, error) {
 		}
 	}
 	if o.PartSize == 0 {
-		o.PartSize = 8 * 1024 * 1024
+		o.PartSize = pail.DefaultPartSize
 	}
-	if o.PartSize < 5*1024*1024 || o.PartSize > 64*1024*1024 {
+	if o.PartSize < pail.MinPartSize || o.PartSize > 64*1024*1024 {
 		return nil, fmt.Errorf("part size must be between 5 MiB and 64 MiB")
+	}
+	if o.Concurrency < 0 {
+		return nil, fmt.Errorf("concurrency must not be negative")
+	}
+	if o.RedirectTTL < 0 {
+		return nil, fmt.Errorf("redirect TTL must not be negative")
 	}
 	prefix := "v1/"
 	if o.Prefix != "" {
 		prefix = o.Prefix + "/" + prefix
 	}
-	return &Registry{client: client, bucket: bucket, prefix: prefix, partSize: o.PartSize}, nil
+	return &Registry{
+		bucket:               bucket,
+		prefix:               prefix,
+		partSize:             o.PartSize,
+		concurrency:          o.Concurrency,
+		allowSparseManifests: o.AllowSparseManifests,
+		redirectTTL:          o.RedirectTTL,
+	}, nil
 }
 
 func validateRepo(repo string) error {
@@ -102,26 +131,11 @@ func (r *Registry) membershipKey(repo string, digest oci.Digest) (string, error)
 	return r.repoKey(repo, "_blobs/"+key), err
 }
 
-func errorCode(err error) string {
-	var api smithy.APIError
-	if errors.As(err, &api) {
-		return api.ErrorCode()
-	}
-	return ""
-}
 func missing(err error) bool {
-	switch errorCode(err) {
-	case "NoSuchKey", "NotFound", "404":
-		return true
-	}
-	return false
+	return errors.Is(err, pail.ErrNotFound)
 }
 func conflict(err error) bool {
-	switch errorCode(err) {
-	case "PreconditionFailed", "ConditionalRequestConflict", "412", "409":
-		return true
-	}
-	return false
+	return errors.Is(err, pail.ErrPreconditionFailed)
 }
 
 func newID() string {

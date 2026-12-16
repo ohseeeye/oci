@@ -3,13 +3,24 @@ package ocis3
 import (
 	"context"
 	"encoding/json"
-	"github.com/ohseeeye/oci"
-	"github.com/ohseeeye/oci/pkg/ocidigest"
-	"github.com/stretchr/testify/require"
+	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ohseeeye/oci"
+	"github.com/ohseeeye/oci/internal/ocitest"
+	"github.com/ohseeeye/oci/ociserver"
+	"github.com/ohseeeye/oci/pkg/ocidigest"
+	pail "github.com/ohseeeye/pail-go"
+	"github.com/stretchr/testify/require"
 )
+
+var _ ociserver.Redirecter = (*Registry)(nil)
 
 func pushBlob(t *testing.T, r oci.Registry, repo, data string) oci.Descriptor {
 	t.Helper()
@@ -53,7 +64,7 @@ func TestSharedContentAndPersistence(t *testing.T) {
 	require.Equal(t, layer, mounted)
 	require.ErrorIs(t, r.DeleteBlob(t.Context(), "example/app", layer.Digest), oci.ErrDenied)
 	require.NoError(t, r.DeleteBlob(t.Context(), "other/app", layer.Digest))
-	r = &Registry{client: r.client, bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
+	r = &Registry{bucket: r.bucket, prefix: r.prefix, partSize: r.partSize}
 	got, err := r.ResolveTag(t.Context(), "example/app", "latest")
 	require.NoError(t, err)
 	require.Equal(t, desc.Descriptor, got)
@@ -169,4 +180,166 @@ func TestManifestReferencesAndReferrers(t *testing.T) {
 	require.NoError(t, r.DeleteBlob(t.Context(), "source", config.Digest))
 	br, err := r.GetBlob(t.Context(), "target", config.Digest)
 	require.Equal(t, []byte("{}"), readContent(t, br, err))
+}
+
+func TestNewOptionsValidation(t *testing.T) {
+	client, err := pail.New(&pail.Options{Endpoint: "http://127.0.0.1:9000", PathStyle: true})
+	require.NoError(t, err)
+
+	_, err = New(nil, nil)
+	require.Error(t, err)
+
+	_, err = New(client.Bucket(""), nil)
+	require.Error(t, err)
+
+	bucket := client.Bucket("registry")
+	_, err = New(bucket, &Options{Prefix: "../bad"})
+	require.Error(t, err)
+	_, err = New(bucket, &Options{PartSize: 1024})
+	require.Error(t, err)
+	_, err = New(bucket, &Options{Concurrency: -1})
+	require.Error(t, err)
+	_, err = New(bucket, &Options{RedirectTTL: -time.Second})
+	require.Error(t, err)
+
+	r, err := New(bucket, &Options{Prefix: "/oci/", PartSize: 6 * 1024 * 1024, Concurrency: 4, AllowSparseManifests: true, RedirectTTL: 10 * time.Minute})
+	require.NoError(t, err)
+	require.Equal(t, "oci/v1/", r.prefix)
+	require.Equal(t, 6*1024*1024, r.partSize)
+	require.Equal(t, 4, r.concurrency)
+	require.True(t, r.allowSparseManifests)
+	require.Equal(t, 10*time.Minute, r.redirectTTL)
+}
+
+func TestBlobRedirect(t *testing.T) {
+	r := newRegistry(t)
+	blob := pushBlob(t, r, "app", "hello redirect")
+	handler, err := ociserver.New(r, nil)
+	require.NoError(t, err)
+
+	// Disabled by default: streams blob directly.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/app/blobs/"+blob.Digest.String(), nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "hello redirect", rec.Body.String())
+
+	// Enabled via RedirectTTL: GET returns 307 to presigned URL, HEAD stays 200.
+	r.redirectTTL = 5 * time.Minute
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/app/blobs/"+blob.Digest.String(), nil))
+	require.Equal(t, http.StatusTemporaryRedirect, rec.Code)
+	wantKey, err := r.blobKey(blob.Digest)
+	require.NoError(t, err)
+	require.Equal(t, "https://storage.example.test/test/"+wantKey+"?expires=300", rec.Header().Get("Location"))
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/v2/app/blobs/"+blob.Digest.String(), nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// Unsupported presigner falls back to streaming.
+	m := r.bucket.(*memoryObjects)
+	m.presignErr = pail.ErrUnsupported
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/app/blobs/"+blob.Digest.String(), nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "hello redirect", rec.Body.String())
+
+	// Unexpected signing error is surfaced.
+	m.presignErr = errors.New("signer failure")
+	_, _, err = r.Redirect(httptest.NewRequest(http.MethodGet, "/v2/app/blobs/"+blob.Digest.String(), nil), blob, "app")
+	require.ErrorContains(t, err, "signer failure")
+}
+
+func TestConditionalManifestPush(t *testing.T) {
+	ocitest.CheckConditionalManifestPush(t, newRegistry(t))
+}
+
+func TestConditionalManifestPushMissingRepository(t *testing.T) {
+	r := newRegistry(t)
+	data := manifestBytes(t, oci.IndexOrManifest{SchemaVersion: 2, MediaType: oci.MediaTypeImageIndex})
+	digest := ocidigest.FromBytes(data)
+	for _, tags := range [][]string{{"latest"}, {"latest", "latest"}} {
+		_, err := r.PushManifest(t.Context(), "missing", data, oci.MediaTypeImageIndex,
+			&oci.PushManifestParameters{Tags: tags, IfMatch: strconv.Quote(digest.String())})
+		require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	}
+	repos, err := oci.All(r.Repositories(t.Context(), ""))
+	require.NoError(t, err)
+	require.Empty(t, repos, "failed conditions must not create repositories")
+	require.Empty(t, r.bucket.(*memoryObjects).objects, "failed conditions must not write objects")
+}
+
+func TestSparseManifests(t *testing.T) {
+	r := newRegistry(t)
+	r.allowSparseManifests = true
+	ocitest.CheckSparseManifests(t, r)
+}
+
+func TestReferrersArtifactTypePrefixAndSingleRepoCheck(t *testing.T) {
+	r := newRegistry(t)
+	m := r.bucket.(*memoryObjects)
+
+	config := pushBlob(t, r, "app", "{}")
+	config.MediaType = oci.MediaTypeImageConfig
+	subject := oci.Descriptor{Digest: ocidigest.FromBytes([]byte("subject")), Size: 7, MediaType: oci.MediaTypeImageManifest}
+
+	sbom := oci.IndexOrManifest{
+		SchemaVersion: 2, MediaType: oci.MediaTypeImageManifest,
+		Config: &config, Subject: &subject, ArtifactType: "application/spdx+json",
+	}
+	sig := oci.IndexOrManifest{
+		SchemaVersion: 2, MediaType: oci.MediaTypeImageManifest,
+		Config: &config, Subject: &subject, ArtifactType: "application/vnd.example.sig",
+	}
+	untypedIndex := oci.IndexOrManifest{
+		SchemaVersion: 2, MediaType: oci.MediaTypeImageIndex,
+		Subject: &subject, Manifests: []oci.Descriptor{},
+	}
+
+	sbomDesc, err := r.PushManifest(t.Context(), "app", manifestBytes(t, sbom), sbom.MediaType, &oci.PushManifestParameters{Tags: []string{"t1", "t2", "t3"}})
+	require.NoError(t, err)
+	sigDesc, err := r.PushManifest(t.Context(), "app", manifestBytes(t, sig), sig.MediaType, nil)
+	require.NoError(t, err)
+	untypedDesc, err := r.PushManifest(t.Context(), "app", manifestBytes(t, untypedIndex), untypedIndex.MediaType, nil)
+	require.NoError(t, err)
+
+	// Unfiltered query lists all 3 referrers (including empty artifactType) with 1 repo check.
+	m.referrerGETs, m.catalogStats = 0, 0
+	all, err := oci.All(r.Referrers(t.Context(), "app", subject.Digest, nil))
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+	require.Equal(t, 3, m.referrerGETs)
+	require.Equal(t, 1, m.catalogStats)
+
+	// Filtered query only reads the matching artifactType prefix.
+	m.referrerGETs, m.catalogStats = 0, 0
+	onlySBOM, err := oci.All(r.Referrers(t.Context(), "app", subject.Digest, &oci.ReferrersParameters{ArtifactType: "application/spdx+json"}))
+	require.NoError(t, err)
+	require.Len(t, onlySBOM, 1)
+	require.Equal(t, sbomDesc.Digest, onlySBOM[0].Digest)
+	require.Equal(t, 1, m.referrerGETs)
+	require.Equal(t, 1, m.catalogStats)
+
+	// Non-matching artifactType performs zero referrer GETs.
+	m.referrerGETs, m.catalogStats = 0, 0
+	none, err := oci.All(r.Referrers(t.Context(), "app", subject.Digest, &oci.ReferrersParameters{ArtifactType: "application/nonexistent"}))
+	require.NoError(t, err)
+	require.Empty(t, none)
+	require.Zero(t, m.referrerGETs)
+	require.Equal(t, 1, m.catalogStats)
+
+	// Tags() also performs only a single repo check regardless of tag count.
+	m.catalogStats = 0
+	tags, err := oci.All(r.Tags(t.Context(), "app", nil))
+	require.NoError(t, err)
+	require.Equal(t, []string{"t1", "t2", "t3"}, tags)
+	require.Equal(t, 1, m.catalogStats)
+
+	// Deleting an untyped index removes its referrer entry cleanly.
+	require.NoError(t, r.DeleteManifest(t.Context(), "app", untypedDesc.Digest))
+	require.NoError(t, r.DeleteManifest(t.Context(), "app", sigDesc.Digest))
+	remaining, err := oci.All(r.Referrers(t.Context(), "app", subject.Digest, nil))
+	require.NoError(t, err)
+	require.Len(t, remaining, 1)
+	require.Equal(t, sbomDesc.Digest, remaining[0].Digest)
 }

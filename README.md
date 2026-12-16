@@ -22,8 +22,9 @@ a shared interface. Backends can store content in memory or on disk, middleware
 can restrict or route operations, and HTTP adapters connect registries to the
 OCI distribution protocol.
 
-The core module's library packages use only the Go standard library at runtime.
-`ocisqlite`, `ocis3`, and `ociui` are separate Go modules with their own dependencies;
+The core module's library packages use only the Go standard library at runtime,
+plus `github.com/ohseeeye/pail-go` (itself standard-library-only) for `ocis3`.
+`ocisqlite` and `ociui` are separate Go modules with their own dependencies;
 `cmd/ocisrv` also has its own module. External dependencies in the core module support tests.
 
 ## Packages
@@ -34,7 +35,7 @@ The core module's library packages use only the Go standard library at runtime.
 | `ociclient` | HTTP client that implements `oci.Registry` against a remote OCI registry. |
 | `ocilayout` | Filesystem-backed `oci.Registry` implementation for OCI Image Layout directories, including shared and per-repository layouts. |
 | [`ocisqlite`](./ocisqlite/README.md) | Persistent registry with SQLite metadata and shared blob files; a separate Go module. |
-| [`ocis3`](./ocis3/README.md) | Experimental registry using only S3 objects, including persistent tag history; a separate Go module. |
+| [`ocis3`](./ocis3/README.md) | Experimental registry using only S3 objects via `pail-go`, including persistent tag history. |
 | `ocimem` | Lightweight in-memory `oci.Registry` implementation, useful for testing and caching. |
 | [`ocimiddleware`](./ocimiddleware/README.md) | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, read-through caching, and operation logging. |
 | [`ociserver`](./ociserver/README.md) | HTTP server that serves the OCI distribution protocol on top of any `oci.Registry`. |
@@ -62,13 +63,13 @@ The server currently passes the [OCI distribution conformance tests](https://pkg
 
 Experimental conditional manifest tag updates
 use `If-Match` and `oci.PushManifestParameters.IfMatch` to protect updates against
-concurrent writers. Memory and layout backends support the condition; HTTP
+concurrent writers. Memory, layout, SQLite, and S3 backends support the condition; HTTP
 clients forward it after discovering a digest ETag on a tag GET or HEAD.
 Middleware forwards it to storage. Other implementations may ignore it.
 
 ## Sparse manifests
 
-Memory, layout (including per-repository layouts), and SQLite backends expose
+Memory, layout (including per-repository layouts), SQLite, and S3 backends expose
 `AllowSparseManifests` in their constructor options. It defaults to false. Enable
 it to accept manifests before their child content arrives and to evict referenced
 children independently. Manifest structure, descriptors, and digests are still
@@ -78,7 +79,7 @@ validated; missing children return not found until uploaded.
 
 Wrap an upstream registry with `ocimiddleware.Cache(upstream, cache, options)`. Enable
 `AllowSparseManifests` on the cache backend so manifests can arrive before their
-children. Memory, layout (including per-repository layouts), and SQLite backends
+children. Memory, layout (including per-repository layouts), SQLite, and S3 backends
 support this option; it defaults to false and retains manifest validation.
 
 Digest content is cached automatically. Tags always resolve upstream unless
@@ -284,16 +285,15 @@ Run the root module tests from the repository root:
 go test ./...
 ```
 
-The SQLite and S3 backends, web UI, and server command have their own `go.mod`, so test them separately:
+The SQLite backend, web UI, and server command have their own `go.mod`, so test them separately:
 
 ```sh
 (cd ocisqlite && go test ./...)
-(cd ocis3 && go test ./...)
 (cd ociui && go test ./...)
 (cd cmd/ocisrv && go test ./...)
 ```
 
-`task test` and `task lint` include the core, SQLite, UI, and S3 modules.
+`task test` and `task lint` include the core, SQLite, and UI modules.
 
 Run the OCI distribution conformance tests with Docker installed and running:
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"strconv"
 	"time"
 
 	"github.com/ohseeeye/oci"
@@ -44,12 +45,24 @@ func validateEvent(e tagEvent) error {
 // changeTag commits an immutable event by conditionally publishing its pointer.
 // Losing writers leave unreachable events, which are never returned as history.
 // expected restricts manifest-deletion cleanup to a still-matching assignment.
-func (r *Registry) changeTag(ctx context.Context, repo, tag string, desc oci.Descriptor, event string, expected oci.Digest) error {
+// ifMatch restricts tag creation to a currently live tag matching the quoted digest.
+func (r *Registry) changeTag(ctx context.Context, repo, tag string, desc oci.Descriptor, event string, expected oci.Digest, ifMatch string) error {
 	for range 64 {
 		current, etag, err := r.tagPointer(ctx, repo, tag)
 		absent := errors.Is(err, oci.ErrManifestUnknown)
 		if err != nil && !absent {
 			return err
+		}
+		if ifMatch != "" {
+			if absent || current.Event.Event != oci.TagHistoryEventCreated || ifMatch != strconv.Quote(current.Event.Descriptor.Digest.String()) {
+				return fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+			}
+			if _, err := r.resolveManifest(ctx, repo, current.Event.Descriptor.Digest); err != nil {
+				if errors.Is(err, oci.ErrManifestUnknown) {
+					return fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+				}
+				return err
+			}
 		}
 		if event == oci.TagHistoryEventDeleted {
 			if absent || current.Event.Event != oci.TagHistoryEventCreated {
