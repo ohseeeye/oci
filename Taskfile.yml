@@ -15,6 +15,12 @@ tasks:
       - go test ./...
       - task: test:ocisqlite
       - task: test:ociui
+      - task: test:ocis3
+
+  test:ocis3:
+    desc: Run the S3 module tests
+    dir: '{{.ROOT_DIR}}/ocis3'
+    cmd: go test ./...
 
   test:ocisqlite:
     desc: Run the SQLite module tests
@@ -30,7 +36,7 @@ tasks:
     desc: Run golangci-lint inside a Docker container
     dir: .
     cmds:
-      - for: [".", "ocisqlite", "ociui"]
+      - for: [".", "ocisqlite", "ociui", "ocis3"]
         cmd: >-
           docker run --rm
           -v {{.ROOT_DIR}}:/workspace
@@ -44,7 +50,7 @@ tasks:
     desc: Run golangci-lint with auto-fix inside a Docker container
     dir: .
     cmds:
-      - for: [".", "ocisqlite", "ociui"]
+      - for: [".", "ocisqlite", "ociui", "ocis3"]
         cmd: >-
           docker run --rm
           -v {{.ROOT_DIR}}:/workspace
@@ -72,10 +78,10 @@ tasks:
 
   conformance:ocis3:
     desc: Run S3 integration and OCI distribution conformance tests against MinIO
-    dir: '{{.ROOT_DIR}}'
+    dir: '{{.ROOT_DIR}}/ocis3'
     env:
       OCI_CONFORMANCE_RESULTS: '{{.ROOT_DIR}}/results'
-    cmd: go test -tags=integration ./ocis3 -run 'TestS3Integration|TestOCIConformance' -count=1 -v
+    cmd: go test -tags=integration ./... -run 'TestS3Integration|TestOCIConformance' -count=1 -v
 
   conformance:ocimem:
     desc: Run OCI distribution conformance tests against ocimem

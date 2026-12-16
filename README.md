@@ -22,9 +22,8 @@ a shared interface. Backends can store content in memory or on disk, middleware
 can restrict or route operations, and HTTP adapters connect registries to the
 OCI distribution protocol.
 
-The core module's library packages use only the Go standard library at runtime,
-plus `github.com/ohseeeye/pail-go` (itself standard-library-only) for `ocis3`.
-`ocisqlite` and `ociui` are separate Go modules with their own dependencies;
+The core module's library packages use only the Go standard library at runtime.
+`ocisqlite`, `ocis3`, and `ociui` are separate Go modules with their own dependencies;
 `cmd/ocisrv` also has its own module. External dependencies in the core module support tests.
 
 ## Packages
@@ -35,7 +34,7 @@ plus `github.com/ohseeeye/pail-go` (itself standard-library-only) for `ocis3`.
 | `ociclient` | HTTP client that implements `oci.Registry` against a remote OCI registry. |
 | `ocilayout` | Filesystem-backed `oci.Registry` implementation for OCI Image Layout directories, including shared and per-repository layouts. |
 | [`ocisqlite`](./ocisqlite/README.md) | Persistent registry with SQLite metadata and shared blob files; a separate Go module. |
-| [`ocis3`](./ocis3/README.md) | Experimental registry using only S3 objects via `pail-go`, including persistent tag history. |
+| [`ocis3`](./ocis3/README.md) | Experimental registry using only S3 objects via `pail-go`, including persistent tag history; a separate Go module. |
 | `ocimem` | Lightweight in-memory `oci.Registry` implementation, useful for testing and caching. |
 | [`ocimiddleware`](./ocimiddleware/README.md) | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, read-through caching, and operation logging. |
 | [`ociserver`](./ociserver/README.md) | HTTP server that serves the OCI distribution protocol on top of any `oci.Registry`. |
@@ -285,15 +284,16 @@ Run the root module tests from the repository root:
 go test ./...
 ```
 
-The SQLite backend, web UI, and server command have their own `go.mod`, so test them separately:
+The SQLite and S3 backends, web UI, and server command have their own `go.mod`, so test them separately:
 
 ```sh
 (cd ocisqlite && go test ./...)
+(cd ocis3 && go test ./...)
 (cd ociui && go test ./...)
 (cd cmd/ocisrv && go test ./...)
 ```
 
-`task test` and `task lint` include the core, SQLite, and UI modules.
+`task test` and `task lint` include the core, SQLite, UI, and S3 modules.
 
 Run the OCI distribution conformance tests with Docker installed and running:
 

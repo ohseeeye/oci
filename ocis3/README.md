@@ -3,7 +3,8 @@
 An experimental `oci.Registry` backed entirely by S3 objects using
 [`github.com/ohseeeye/pail-go`](https://github.com/ohseeeye/pail-go), including
 `oci.TagHistory`. No metadata database, local staging files, or aggregate index
-file is required.
+file is required. This is a separate Go module so the root `oci` module remains
+standard-library-only at runtime.
 
 ## Usage
 
@@ -30,7 +31,7 @@ handler, err := ociserver.New(backend, nil)
 The imports in this example are `github.com/ohseeeye/pail-go`,
 `github.com/ohseeeye/pail-go/auth`, `github.com/ohseeeye/oci/ocis3`, and
 `github.com/ohseeeye/oci/ociserver`. Because `pail-go` is standard-library-only,
-`ocis3` lives directly in the root `github.com/ohseeeye/oci` module.
+`ocis3` brings no third-party runtime dependencies beyond `pail-go` itself.
 
 The client and bucket belong to the caller. The backend needs GET, HEAD, PUT,
 DELETE, LIST, multipart creation/upload/completion/abort, and permission to use
@@ -158,8 +159,8 @@ documented by `ocidigest`.
 ## Testing
 
 ```sh
-go test -race ./ocis3
-go test -tags=integration -count=1 -v ./ocis3
+go test -race ./...
+go test -tags=integration -count=1 -v ./...
 ```
 
 Integration tests start isolated containers using `chainguard/minio` pinned to
@@ -167,3 +168,7 @@ its image digest and create a temporary bucket. Docker must be running. The
 conformance harness uses the same pinned upstream runner as the other backends.
 Run `task conformance:ocis3` from the repository root to retain reports under
 `results/ocis3/`.
+
+Release tags use `ocis3/vX.Y.Z` and are created only when a push to `main`
+changes this directory. The local `replace github.com/ohseeeye/oci => ..`
+directive keeps development and tests aligned with the root checkout.
