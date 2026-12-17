@@ -1,10 +1,10 @@
 module github.com/ohseeeye/oci/ocis3
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/ohseeeye/oci v0.2.6
-	github.com/ohseeeye/pail-go v0.1.0
+	github.com/ohseeeye/pail-go v0.2.0
 	github.com/stretchr/testify v1.11.1
 )
 
