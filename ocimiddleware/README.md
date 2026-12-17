@@ -54,6 +54,9 @@ a remote server. The caller owns and closes both backends.
 - Concurrent misses for the same repository and digest share one fill. A waiting
   request can cancel independently. Partial range misses forward upstream without
   populating; a full cached blob serves range requests locally.
+- If the cache backend implements `ociserver.Redirecter`, cached blob downloads
+  delegate redirect generation to the cache backend. Cache misses and invalidated
+  entries return `false` so downloads stream from upstream and populate the cache.
 
 Only not-found cache errors trigger an upstream read. Other cache read errors propagate.
 Population and invalidation are best effort: `CacheOptions.OnError` reports failures

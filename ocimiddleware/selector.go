@@ -18,6 +18,7 @@ import (
 	"context"
 	"io"
 	"iter"
+	"net/http"
 
 	"github.com/ohseeeye/oci"
 )
@@ -50,7 +51,10 @@ type selectorRegistry struct {
 	selectRegistry func(repo string) oci.Registry
 }
 
-var _ oci.OhSeeEye = (*selectorRegistry)(nil)
+var (
+	_ oci.OhSeeEye = (*selectorRegistry)(nil)
+	_ redirecter   = (*selectorRegistry)(nil)
+)
 
 func (r *selectorRegistry) GetBlob(ctx context.Context, repo string, digest oci.Digest) (oci.BlobReader, error) {
 	return r.selectRegistry(repo).GetBlob(ctx, repo, digest)
@@ -122,4 +126,8 @@ func (r *selectorRegistry) Referrers(ctx context.Context, repo string, digest oc
 
 func (r *selectorRegistry) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	return forwardTagHistory(ctx, r.selectRegistry(repo), repo, tag, params)
+}
+
+func (r *selectorRegistry) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
+	return forwardRedirect(req, r.selectRegistry(repo), desc, repo)
 }

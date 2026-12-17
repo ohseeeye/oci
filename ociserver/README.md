@@ -264,9 +264,10 @@ target must support the client's requested range. Blob HEAD returns metadata
 directly; manifests and uploads are not redirected. Setting `Descriptor.URLs`
 alone does not enable redirects: this server uses the `Redirecter` interface.
 
-Optional capabilities are detected on the backend value passed to `New`. Any
-registry wrappers must explicitly preserve `Redirecter` if redirects should
-remain available through them.
+Optional capabilities are detected on the backend value passed to `New`. The
+wrappers in `ocimiddleware` and `ociserver.WithAuthorizer` preserve
+`Redirecter`; any custom registry wrappers must also explicitly preserve it if
+redirects should remain available through them.
 
 ## Experimental extensions
 
