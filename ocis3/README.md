@@ -115,14 +115,19 @@ across registry instances. Resume restores the persisted hash state and checks
 that its offsets match the session and chunk records.
 
 Commit verifies the requested SHA-256 or SHA-512 digest from that state before
-freezing the session. A mismatch leaves an active session writable. Assembly
-streams the recorded chunks into the final multipart blob without hashing them
-again; conditional GETs check the ETag saved for each chunk, and byte counts are
-still verified. Assembly still downloads and re-uploads the content. Commit then
-marks the session complete and attempts chunk cleanup. It can be retried with
-the same digest after a storage failure. A committing session cannot be canceled
-because content publication may already be underway. Completed/canceled session
-tombstones remain to reject stale writers. Sessions permit up to 10,000 chunks.
+freezing the session. A mismatch leaves an active session writable. For
+single-chunk uploads or multi-chunk uploads whose non-final chunks are
+equal-sized and at least 5 MiB (the common path when streaming through
+`io.Copy` / `ReadFrom`), assembly composes the final blob server-side via
+`pail.Bucket.Compose` (`CopyObject` or parallel `UploadPartCopy`) with
+`X-Amz-Copy-Source-If-Match` checking each chunk's saved ETag—avoiding any
+download/re-upload through the registry. Multi-chunk uploads with smaller or
+uneven non-final chunks fall back to streaming assembly with conditional chunk
+GETs and byte-count verification. Commit then marks the session complete and
+cleans up staged chunks via `DeleteMany`. It can be retried with the same digest
+after a storage failure. A committing session cannot be canceled because content
+publication may already be underway. Completed/canceled session tombstones
+remain to reject stale writers. Sessions permit up to 10,000 chunks.
 
 Digest state is mandatory for these new sessions; missing, inconsistent, or
 unsupported state is rejected rather than reconstructed from chunks. Serialized

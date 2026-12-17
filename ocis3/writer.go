@@ -97,6 +97,10 @@ func (r *Registry) storeBlob(ctx context.Context, repo string, desc oci.Descript
 	} else if err != nil {
 		return oci.Descriptor{}, err
 	}
+	return r.publishBlobMembership(ctx, repo, desc)
+}
+
+func (r *Registry) publishBlobMembership(ctx context.Context, repo string, desc oci.Descriptor) (oci.Descriptor, error) {
 	if err := r.ensureRepo(ctx, repo); err != nil {
 		return oci.Descriptor{}, err
 	}

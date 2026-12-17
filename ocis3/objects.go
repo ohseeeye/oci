@@ -19,6 +19,7 @@ type objectClient interface {
 	GetRange(ctx context.Context, key string, offset0, offset1 int64, opts *pail.GetOptions) (pail.ObjectReader, error)
 	PutBytes(ctx context.Context, key string, data []byte, opts *pail.PutOptions) (pail.ObjectInfo, error)
 	OpenWriter(ctx context.Context, key string, opts *pail.WriterOptions) (pail.ObjectWriter, error)
+	Compose(ctx context.Context, dstKey string, sources []pail.ComposeSource, opts *pail.ComposeOptions) (pail.ObjectInfo, error)
 	Delete(ctx context.Context, key string) error
 	DeleteMany(ctx context.Context, keys []string, opts *pail.DeleteOptions) ([]pail.DeleteError, error)
 	List(ctx context.Context, opts *pail.ListOptions) iter.Seq2[pail.ListEntry, error]
