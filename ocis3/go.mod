@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/ohseeeye/oci v0.2.4
-	github.com/ohseeeye/pail-go v0.0.2
+	github.com/ohseeeye/pail-go v0.1.0
 	github.com/stretchr/testify v1.11.1
 )
 

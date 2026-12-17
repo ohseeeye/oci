@@ -30,6 +30,7 @@ type memoryObjects struct {
 	referrerGETs     int
 	catalogStats     int
 	writerOpens      int
+	composeCalls     int
 	presignErr       error
 }
 
@@ -247,6 +248,42 @@ func (m *memoryObjects) PresignGet(ctx context.Context, key string, expires time
 		return "", err
 	}
 	return fmt.Sprintf("https://storage.example.test/test/%s?expires=%d", key, int(expires.Seconds())), nil
+}
+
+func (m *memoryObjects) Compose(ctx context.Context, dstKey string, sources []pail.ComposeSource, opts *pail.ComposeOptions) (pail.ObjectInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return pail.ObjectInfo{}, err
+	}
+	if len(sources) == 0 {
+		return pail.ObjectInfo{}, fmt.Errorf("compose requires at least one source")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.composeCalls++
+	var combined []byte
+	for _, src := range sources {
+		obj, ok := m.objects[src.Key]
+		if !ok {
+			return pail.ObjectInfo{}, apiError(http.StatusNotFound, "NoSuchKey")
+		}
+		if src.IfMatch != "" && obj.etag != src.IfMatch {
+			return pail.ObjectInfo{}, apiError(http.StatusPreconditionFailed, "PreconditionFailed")
+		}
+		combined = append(combined, obj.data...)
+	}
+	old, exists := m.objects[dstKey]
+	if opts != nil {
+		if opts.IfNoneMatch != "" && exists || opts.IfMatch != "" && (!exists || old.etag != opts.IfMatch) {
+			return pail.ObjectInfo{}, apiError(http.StatusPreconditionFailed, "PreconditionFailed")
+		}
+	}
+	mediaType := ""
+	if opts != nil {
+		mediaType = opts.ContentType
+	}
+	etag := objectETag(combined)
+	m.objects[dstKey] = storedObject{data: combined, etag: etag, mediaType: mediaType}
+	return pail.ObjectInfo{Key: dstKey, Size: int64(len(combined)), ETag: etag, ContentType: mediaType}, nil
 }
 
 func (m *memoryObjects) OpenWriter(ctx context.Context, key string, opts *pail.WriterOptions) (pail.ObjectWriter, error) {

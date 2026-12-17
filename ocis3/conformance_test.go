@@ -178,4 +178,34 @@ func TestS3Integration(t *testing.T) {
 		require.Equal(t, http.StatusPartialContent, rangeResp.StatusCode)
 		require.Equal(t, "456789", string(rangeBody))
 	})
+	t.Run("streamed server-side compose via ociserver", func(t *testing.T) {
+		handler, err := ociserver.New(r, nil)
+		require.NoError(t, err)
+		data := []byte(strings.Repeat("c", r.partSize+31))
+		digest := ocidigest.FromBytes(data)
+
+		// Start upload session.
+		postRec := httptest.NewRecorder()
+		handler.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, "/v2/compose/blobs/uploads/", nil))
+		require.Equal(t, http.StatusAccepted, postRec.Code)
+		uploadLoc := postRec.Header().Get("Location")
+		require.NotEmpty(t, uploadLoc)
+
+		// Stream > PartSize body through ociserver's io.Copy (exercises ReadFrom).
+		patchReq := httptest.NewRequest(http.MethodPatch, uploadLoc, bytes.NewReader(data))
+		patchReq.Header.Set("Content-Type", "application/octet-stream")
+		patchRec := httptest.NewRecorder()
+		handler.ServeHTTP(patchRec, patchReq)
+		require.Equal(t, http.StatusAccepted, patchRec.Code)
+
+		// Finalize via server-side Compose (multi-part UploadPartCopy).
+		putReq := httptest.NewRequest(http.MethodPut, uploadLoc+"?digest="+digest.String(), nil)
+		putReq.Header.Set("Content-Length", "0")
+		putRec := httptest.NewRecorder()
+		handler.ServeHTTP(putRec, putReq)
+		require.Equal(t, http.StatusCreated, putRec.Code)
+
+		br, err := r.GetBlobRange(t.Context(), "compose", digest, int64(r.partSize-5), int64(r.partSize+5))
+		require.Equal(t, strings.Repeat("c", 10), string(readContent(t, br, err)))
+	})
 }

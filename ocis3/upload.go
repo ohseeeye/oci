@@ -205,6 +205,100 @@ func (w *blobWriter) Write(p []byte) (int, error) {
 }
 func (w *blobWriter) Close() error { w.mu.Lock(); defer w.mu.Unlock(); w.closed = true; return nil }
 
+// ReadFrom streams r in chunkSize-bounded chunks so io.Copy (including
+// ociserver's HTTP upload handlers) stages full part-sized chunks rather
+// than 32 KiB slices. Each chunk and session update is committed durably
+// before advancing so interrupted streams remain resumable.
+func (w *blobWriter) ReadFrom(r io.Reader) (int64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed || w.state.Status != "active" {
+		return 0, fmt.Errorf("upload is not writable")
+	}
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	dw, err := w.state.digester()
+	if err != nil {
+		return 0, err
+	}
+	source := contextReader{ctx: w.ctx, reader: r}
+	var buf []byte
+	var total int64
+	for {
+		chunk, readErr := readChunk(source, w.chunkSize, &buf)
+		if len(chunk) > 0 {
+			if len(w.state.Chunks) >= 10000 {
+				return total, fmt.Errorf("upload exceeds chunk capacity")
+			}
+			key := w.registry.repoKey(w.repo, "_uploads/"+w.id+"/chunks/"+newID())
+			etag, err := w.registry.put(w.ctx, key, chunk, "application/octet-stream", "", true)
+			if err != nil {
+				return total, err
+			}
+			if etag == "" {
+				return total, fmt.Errorf("object store did not return a chunk ETag")
+			}
+			if _, err := dw.Write(chunk); err != nil {
+				return total, err
+			}
+			next := w.state
+			next.Chunks = append(slices.Clone(w.state.Chunks), uploadChunk{Key: key, Size: int64(len(chunk)), ETag: etag})
+			next.Size += int64(len(chunk))
+			next.DigestState, err = dw.State()
+			if err != nil {
+				return total, err
+			}
+			if err := w.publish(w.ctx, next); err != nil {
+				return total, err
+			}
+			total += int64(len(chunk))
+		}
+		if readErr == io.EOF {
+			return total, nil
+		}
+		if readErr != nil {
+			return total, readErr
+		}
+	}
+}
+
+// readChunk reads up to maxSize bytes from r. It grows *reuse lazily from
+// 64 KiB up to maxSize so small uploads avoid allocating a full PartSize
+// buffer while large streams reuse a single maxSize buffer across chunks.
+func readChunk(r io.Reader, maxSize int, reuse *[]byte) ([]byte, error) {
+	if cap(*reuse) >= maxSize {
+		buf := (*reuse)[:maxSize]
+		n, err := io.ReadFull(r, buf)
+		if err == io.ErrUnexpectedEOF {
+			return buf[:n], io.EOF
+		}
+		return buf[:n], err
+	}
+	buf := *reuse
+	if cap(buf) == 0 {
+		buf = make([]byte, 0, min(maxSize, 64*1024))
+	} else {
+		buf = buf[:0]
+	}
+	for len(buf) < maxSize {
+		if len(buf) == cap(buf) {
+			nextCap := min(cap(buf)*2, maxSize)
+			grown := make([]byte, len(buf), nextCap)
+			copy(grown, buf)
+			buf = grown
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			*reuse = buf
+			return buf, err
+		}
+	}
+	*reuse = buf
+	return buf, nil
+}
+
 func (w *blobWriter) Commit(digest oci.Digest) (oci.Descriptor, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -244,11 +338,7 @@ func (w *blobWriter) Commit(digest oci.Digest) (oci.Descriptor, error) {
 	} else if w.state.Digest != digest {
 		return oci.Descriptor{}, oci.ErrDigestInvalid
 	}
-	reader := &chunkReader{registry: w.registry, ctx: w.ctx, chunks: w.state.Chunks, prefix: w.registry.repoKey(w.repo, "_uploads/"+w.id+"/chunks/")}
-	defer reader.Close()
-	// The persisted state already verifies these bytes. Conditional chunk GETs
-	// enforce object identity during assembly, so no second hash pass is needed.
-	desc, err := w.registry.storeBlob(w.ctx, w.repo, oci.Descriptor{Digest: digest, Size: w.state.Size}, reader, nil)
+	desc, err := w.assembleBlob(digest)
 	if err != nil {
 		if err == oci.ErrSizeInvalid {
 			next := w.state
@@ -268,6 +358,91 @@ func (w *blobWriter) Commit(digest oci.Digest) (oci.Descriptor, error) {
 	w.closed = true
 	w.cleanup(w.ctx)
 	return desc, nil
+}
+
+func (w *blobWriter) validateChunkRecord(chunk uploadChunk) error {
+	prefix := w.registry.repoKey(w.repo, "_uploads/"+w.id+"/chunks/")
+	if len(chunk.Key) <= len(prefix) || chunk.Key[:len(prefix)] != prefix || !validID(chunk.Key[len(prefix):]) || chunk.Size <= 0 || chunk.ETag == "" {
+		return fmt.Errorf("invalid upload chunk")
+	}
+	return nil
+}
+
+// canComposeChunks reports whether chunks can be assembled server-side via
+// pail.Bucket.Compose without downloading and re-uploading bytes.
+// Single chunks copy via CopyObject; multi-chunk sessions require equal-sized
+// non-final chunks >= MinPartSize so AWS S3, GCS, MinIO/Silo, SeaweedFS, and
+// Cloudflare R2 all accept UploadPartCopy.
+func canComposeChunks(chunks []uploadChunk) bool {
+	if len(chunks) == 0 || len(chunks) > 10000 {
+		return false
+	}
+	if len(chunks) == 1 {
+		return chunks[0].Size <= pail.MaxSingleCopySize
+	}
+	partSize := chunks[0].Size
+	if partSize < pail.MinPartSize || partSize > pail.MaxSingleCopySize {
+		return false
+	}
+	for _, chunk := range chunks[1 : len(chunks)-1] {
+		if chunk.Size != partSize {
+			return false
+		}
+	}
+	return chunks[len(chunks)-1].Size <= pail.MaxSingleCopySize
+}
+
+func (w *blobWriter) assembleBlob(digest oci.Digest) (oci.Descriptor, error) {
+	desc := oci.Descriptor{Digest: digest, Size: w.state.Size}
+	if canComposeChunks(w.state.Chunks) {
+		return w.composeBlob(desc)
+	}
+	reader := &chunkReader{
+		registry: w.registry,
+		ctx:      w.ctx,
+		chunks:   w.state.Chunks,
+		prefix:   w.registry.repoKey(w.repo, "_uploads/"+w.id+"/chunks/"),
+	}
+	defer reader.Close()
+	// The persisted state already verifies these bytes. Conditional chunk GETs
+	// enforce object identity during assembly, so no second hash pass is needed.
+	return w.registry.storeBlob(w.ctx, w.repo, desc, reader, nil)
+}
+
+func (w *blobWriter) composeBlob(desc oci.Descriptor) (oci.Descriptor, error) {
+	key, err := w.registry.blobKey(desc.Digest)
+	if err != nil {
+		return oci.Descriptor{}, err
+	}
+	sources := make([]pail.ComposeSource, len(w.state.Chunks))
+	for i, chunk := range w.state.Chunks {
+		if err := w.validateChunkRecord(chunk); err != nil {
+			return oci.Descriptor{}, err
+		}
+		sources[i] = pail.ComposeSource{Key: chunk.Key, IfMatch: chunk.ETag}
+	}
+	_, err = w.registry.bucket.Compose(w.ctx, key, sources, &pail.ComposeOptions{
+		ContentType: "application/octet-stream",
+		IfNoneMatch: "*",
+		Concurrency: w.registry.concurrency,
+	})
+	if conflict(err) {
+		info, headErr := w.registry.head(w.ctx, key)
+		if headErr != nil {
+			if missing(headErr) {
+				// Destination does not exist, so the precondition failure
+				// came from a source chunk ETag mismatch.
+				return oci.Descriptor{}, err
+			}
+			return oci.Descriptor{}, headErr
+		}
+		if info.Size != desc.Size {
+			return oci.Descriptor{}, oci.ErrSizeInvalid
+		}
+	} else if err != nil {
+		return oci.Descriptor{}, err
+	}
+	return w.registry.publishBlobMembership(w.ctx, w.repo, desc)
 }
 
 func (w *blobWriter) cleanup(ctx context.Context) {

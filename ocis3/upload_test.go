@@ -1,13 +1,16 @@
 package ocis3
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
+	pail "github.com/ohseeeye/pail-go"
 	"github.com/stretchr/testify/require"
 )
 
@@ -140,7 +143,86 @@ func TestUploadDigestStateAtomicity(t *testing.T) {
 	require.Zero(t, m.writerOpens)
 	_, err = w.Commit(digestBytes(t, content, ocidigest.SHA512))
 	require.NoError(t, err)
+	require.Zero(t, m.composeCalls, "sub-5MiB multi-chunk uploads fall back to streaming assembly")
 	require.Equal(t, len(committed.Chunks), m.chunkGETs, "assembly reads committed chunks once and skips orphan chunks")
+}
+
+func TestUploadReadFromAndServerSideCompose(t *testing.T) {
+	t.Run("single chunk via io.Copy", func(t *testing.T) {
+		r := newRegistry(t)
+		m := r.bucket.(*memoryObjects)
+		data := bytes.Repeat([]byte("a"), 128*1024)
+		w, err := r.PushBlobChunked(t.Context(), "example", 0)
+		require.NoError(t, err)
+		n, err := io.Copy(w, bytes.NewReader(data))
+		require.NoError(t, err)
+		require.EqualValues(t, len(data), n)
+		session := storedSession(t, r, "example", w.ID())
+		require.Len(t, session.Chunks, 1, "ReadFrom must stage one chunk instead of 32 KiB slivers")
+		desc, err := w.Commit(ocidigest.FromBytes(data))
+		require.NoError(t, err)
+		require.Equal(t, 1, m.composeCalls)
+		require.Zero(t, m.chunkGETs)
+		require.Zero(t, m.writerOpens)
+		br, err := r.GetBlob(t.Context(), "example", desc.Digest)
+		require.Equal(t, data, readContent(t, br, err))
+	})
+
+	t.Run("multi chunk >= MinPartSize via io.Copy", func(t *testing.T) {
+		r := newRegistry(t)
+		m := r.bucket.(*memoryObjects)
+		data := make([]byte, pail.MinPartSize+37)
+		for i := range data {
+			data[i] = byte(i%251 + 1)
+		}
+		w, err := r.PushBlobChunked(t.Context(), "example", 0)
+		require.NoError(t, err)
+		n, err := io.Copy(w, bytes.NewReader(data))
+		require.NoError(t, err)
+		require.EqualValues(t, len(data), n)
+		session := storedSession(t, r, "example", w.ID())
+		require.Len(t, session.Chunks, 2)
+		require.EqualValues(t, pail.MinPartSize, session.Chunks[0].Size)
+		require.EqualValues(t, 37, session.Chunks[1].Size)
+
+		desc, err := w.Commit(ocidigest.FromBytes(data))
+		require.NoError(t, err)
+		require.Equal(t, 1, m.composeCalls)
+		require.Zero(t, m.chunkGETs)
+		require.Zero(t, m.writerOpens)
+		br, err := r.GetBlob(t.Context(), "example", desc.Digest)
+		require.Equal(t, data, readContent(t, br, err))
+
+		// Pushing the same blob again via chunked upload tolerates destination conflict.
+		w2, err := r.PushBlobChunked(t.Context(), "other", 0)
+		require.NoError(t, err)
+		_, err = io.Copy(w2, bytes.NewReader(data))
+		require.NoError(t, err)
+		desc2, err := w2.Commit(desc.Digest)
+		require.NoError(t, err)
+		require.Equal(t, desc.Digest, desc2.Digest)
+		require.Equal(t, 2, m.composeCalls)
+		br, err = r.GetBlob(t.Context(), "other", desc2.Digest)
+		require.Equal(t, data, readContent(t, br, err))
+	})
+
+	t.Run("multi chunk rejects tampered chunk on compose", func(t *testing.T) {
+		r := newRegistry(t)
+		data := bytes.Repeat([]byte("z"), pail.MinPartSize+11)
+		w, err := r.PushBlobChunked(t.Context(), "example", 0)
+		require.NoError(t, err)
+		_, err = io.Copy(w, bytes.NewReader(data))
+		require.NoError(t, err)
+		chunk := storedSession(t, r, "example", w.ID()).Chunks[1]
+		// Same size, different bytes: X-Amz-Copy-Source-If-Match must reject.
+		_, err = r.put(t.Context(), chunk.Key, bytes.Repeat([]byte("e"), int(chunk.Size)), "application/octet-stream", "", false)
+		require.NoError(t, err)
+		digest := ocidigest.FromBytes(data)
+		_, err = w.Commit(digest)
+		require.True(t, conflict(err), "compose must reject tampered chunk ETag: %v", err)
+		_, err = r.ResolveBlob(t.Context(), "example", digest)
+		require.ErrorIs(t, err, oci.ErrBlobUnknown)
+	})
 }
 
 func TestUploadRejectsInvalidDigestState(t *testing.T) {
