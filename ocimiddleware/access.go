@@ -18,6 +18,7 @@ import (
 	"context"
 	"io"
 	"iter"
+	"net/http"
 
 	"github.com/ohseeeye/oci"
 )
@@ -87,7 +88,10 @@ type accessCheckerRegistry struct {
 	r     oci.Registry
 }
 
-var _ oci.OhSeeEye = (*accessCheckerRegistry)(nil)
+var (
+	_ oci.OhSeeEye = (*accessCheckerRegistry)(nil)
+	_ redirecter   = (*accessCheckerRegistry)(nil)
+)
 
 func (r *accessCheckerRegistry) GetBlob(ctx context.Context, repo string, digest oci.Digest) (oci.BlobReader, error) {
 	if err := r.check(ctx, repo, AccessRead); err != nil {
@@ -236,4 +240,15 @@ func (r *accessCheckerRegistry) TagHistory(ctx context.Context, repo, tag string
 		return oci.ErrorSeq[oci.Descriptor](err)
 	}
 	return forwardTagHistory(ctx, r.r, repo, tag, params)
+}
+
+func (r *accessCheckerRegistry) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
+	ctx := context.Background()
+	if req != nil {
+		ctx = req.Context()
+	}
+	if err := r.check(ctx, repo, AccessRead); err != nil {
+		return false, "", err
+	}
+	return forwardRedirect(req, r.r, desc, repo)
 }

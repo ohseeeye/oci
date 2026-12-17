@@ -18,6 +18,7 @@ import (
 	"context"
 	"io"
 	"iter"
+	"net/http"
 	"path"
 	"strings"
 
@@ -62,7 +63,10 @@ type subRegistry struct {
 	r      oci.Registry
 }
 
-var _ oci.OhSeeEye = (*subRegistry)(nil)
+var (
+	_ oci.OhSeeEye = (*subRegistry)(nil)
+	_ redirecter   = (*subRegistry)(nil)
+)
 
 func (r *subRegistry) GetBlob(ctx context.Context, repo string, digest oci.Digest) (oci.BlobReader, error) {
 	ctx = r.mapScopes(ctx)
@@ -171,6 +175,20 @@ func (r *subRegistry) Referrers(ctx context.Context, repo string, digest oci.Dig
 func (r *subRegistry) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	ctx = r.mapScopes(ctx)
 	return forwardTagHistory(ctx, r.r, r.repo(repo), tag, params)
+}
+
+func (r *subRegistry) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
+	rd, ok := r.r.(redirecter)
+	if !ok {
+		return false, "", nil
+	}
+	if req != nil {
+		ctx := r.mapScopes(req.Context())
+		if ctx != req.Context() {
+			req = req.WithContext(ctx)
+		}
+	}
+	return rd.Redirect(req, desc, r.repo(repo))
 }
 
 // mapScopes changes any auth scopes in the context so that

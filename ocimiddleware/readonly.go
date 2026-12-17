@@ -17,6 +17,7 @@ package ocimiddleware
 import (
 	"context"
 	"iter"
+	"net/http"
 
 	"github.com/ohseeeye/oci"
 )
@@ -44,8 +45,15 @@ type readOnlyUnsupported struct {
 	*oci.Funcs
 }
 
-var _ oci.OhSeeEye = (*readOnlyRegistry)(nil)
+var (
+	_ oci.OhSeeEye = (*readOnlyRegistry)(nil)
+	_ redirecter   = (*readOnlyRegistry)(nil)
+)
 
 func (r *readOnlyRegistry) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	return forwardTagHistory(ctx, r.r, repo, tag, params)
+}
+
+func (r *readOnlyRegistry) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
+	return forwardRedirect(req, r.r, desc, repo)
 }

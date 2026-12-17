@@ -14,6 +14,8 @@ import (
 
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/internal/ocitest"
+	"github.com/ohseeeye/oci/ocimem"
+	"github.com/ohseeeye/oci/ocimiddleware"
 	"github.com/ohseeeye/oci/ociserver"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
 	pail "github.com/ohseeeye/pail-go"
@@ -248,6 +250,63 @@ func TestBlobRedirect(t *testing.T) {
 	m.presignErr = errors.New("signer failure")
 	_, _, err = r.Redirect(httptest.NewRequest(http.MethodGet, "/v2/app/blobs/"+blob.Digest.String(), nil), blob, "app")
 	require.ErrorContains(t, err, "signer failure")
+}
+
+func TestBlobRedirectThroughMiddleware(t *testing.T) {
+	local := newRegistry(t)
+	local.redirectTTL = 5 * time.Minute
+	localBlob := pushBlob(t, local, "team/app", "local-s3-blob")
+
+	upstream := ocimem.New()
+	upstreamBlob := pushBlob(t, upstream, "mirror/app", "cached-s3-blob")
+	cacheReg := newRegistry(t)
+	cacheReg.allowSparseManifests = true
+	cacheReg.redirectTTL = 5 * time.Minute
+
+	cached, err := ocimiddleware.Cache(upstream, cacheReg, nil)
+	require.NoError(t, err)
+	routed := ocimiddleware.Selector(func(repo string) oci.Registry {
+		if strings.HasPrefix(repo, "mirror/") {
+			return ocimiddleware.ReadOnly(cached)
+		}
+		return local
+	})
+	wrapped := ociserver.WithAuthorizer(
+		ocimiddleware.AccessCheckerContext(routed, func(_ context.Context, repo string, access ocimiddleware.AccessKind) error {
+			if access == ocimiddleware.AccessRead && (repo == "team/app" || repo == "mirror/app") {
+				return nil
+			}
+			return ociserver.DeniedError("denied")
+		}),
+		ociserver.AuthorizerFunc(func(w http.ResponseWriter, r *http.Request, _, _ string, next http.Handler) {
+			next.ServeHTTP(w, r)
+		}),
+	)
+
+	handler, err := ociserver.New(wrapped, nil)
+	require.NoError(t, err)
+
+	// Local ocis3 blob redirects to presigned URL.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/team/app/blobs/"+localBlob.Digest.String(), nil))
+	require.Equal(t, http.StatusTemporaryRedirect, rec.Code)
+	wantLocalKey, err := local.blobKey(localBlob.Digest)
+	require.NoError(t, err)
+	require.Equal(t, "https://storage.example.test/test/"+wantLocalKey+"?expires=300", rec.Header().Get("Location"))
+
+	// Mirror cache miss streams from upstream and populates ocis3 cache.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/mirror/app/blobs/"+upstreamBlob.Digest.String(), nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "cached-s3-blob", rec.Body.String())
+
+	// Subsequent mirror pull hits ocis3 cache and redirects to presigned URL.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v2/mirror/app/blobs/"+upstreamBlob.Digest.String(), nil))
+	require.Equal(t, http.StatusTemporaryRedirect, rec.Code)
+	wantCacheKey, err := cacheReg.blobKey(upstreamBlob.Digest)
+	require.NoError(t, err)
+	require.Equal(t, "https://storage.example.test/test/"+wantCacheKey+"?expires=300", rec.Header().Get("Location"))
 }
 
 func TestConditionalManifestPush(t *testing.T) {

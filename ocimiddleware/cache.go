@@ -8,6 +8,7 @@ import (
 	"io"
 	"iter"
 	"net"
+	"net/http"
 	"net/url"
 	"sync"
 
@@ -47,7 +48,10 @@ type cacheRepoState struct {
 	invalid    map[cacheKey]bool
 }
 
-var _ oci.OhSeeEye = (*cacheRegistry)(nil)
+var (
+	_ oci.OhSeeEye = (*cacheRegistry)(nil)
+	_ redirecter   = (*cacheRegistry)(nil)
+)
 
 // Cache wraps upstream with a read-through cache. The cache must accept
 // manifests before their children arrive, for example using AllowSparseManifests
@@ -439,6 +443,33 @@ func (r *cacheRegistry) DeleteBlob(ctx context.Context, repo string, digest oci.
 // TagHistory returns history from upstream, like all listings.
 func (r *cacheRegistry) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	return forwardTagHistory(ctx, r.Registry, repo, tag, params)
+}
+
+// Redirect delegates cached blob downloads when the cache backend supports redirects.
+// Cache misses return false so callers stream from upstream and populate the cache.
+func (r *cacheRegistry) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
+	rd, ok := r.cache.(redirecter)
+	if !ok {
+		return false, "", nil
+	}
+	ctx := context.Background()
+	if req != nil {
+		ctx = req.Context()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	if !r.usable(cacheKey{repo, "blob", desc.Digest.String()}) {
+		return false, "", nil
+	}
+	cachedDesc, err := r.cache.ResolveBlob(ctx, repo, desc.Digest)
+	if err != nil {
+		if cacheMissing(err) {
+			return false, "", nil
+		}
+		return false, "", err
+	}
+	return rd.Redirect(req, cachedDesc, repo)
 }
 
 type cacheContentReader struct {

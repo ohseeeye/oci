@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"net/http"
 
 	"github.com/ohseeeye/oci"
 	"github.com/ohseeeye/oci/pkg/ocidigest"
@@ -34,10 +35,17 @@ type immutable struct {
 	oci.Registry
 }
 
-var _ oci.OhSeeEye = immutable{}
+var (
+	_ oci.OhSeeEye = immutable{}
+	_ redirecter   = immutable{}
+)
 
 func (r immutable) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	return forwardTagHistory(ctx, r.Registry, repo, tag, params)
+}
+
+func (r immutable) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
+	return forwardRedirect(req, r.Registry, desc, repo)
 }
 
 func (r immutable) PushManifest(ctx context.Context, repo string, contents []byte, mediaType string, params *oci.PushManifestParameters) (oci.TaggedDescriptor, error) {

@@ -20,6 +20,7 @@ import (
 	"io"
 	"iter"
 	"log"
+	"net/http"
 	"sync/atomic"
 
 	"github.com/ohseeeye/oci"
@@ -45,7 +46,10 @@ type logger struct {
 	*oci.Funcs
 }
 
-var _ oci.OhSeeEye = (*logger)(nil)
+var (
+	_ oci.OhSeeEye = (*logger)(nil)
+	_ redirecter   = (*logger)(nil)
+)
 
 func (r *logger) DeleteBlob(ctx context.Context, repoName string, digest oci.Digest) error {
 	r.logf("DeleteBlob %s %s {", repoName, digest)
@@ -185,6 +189,13 @@ func (r *logger) TagHistory(ctx context.Context, repo, tag string, params *oci.T
 		fmt.Sprintf("TagHistory %s %s params=%+v", repo, tag, params),
 		forwardTagHistory(ctx, r.r, repo, tag, params),
 	)
+}
+
+func (r *logger) Redirect(req *http.Request, desc oci.Descriptor, repoName string) (bool, string, error) {
+	r.logf("Redirect %s %s {", repoName, desc.Digest)
+	ok, location, err := forwardRedirect(req, r.r, desc, repoName)
+	r.logf("} -> %v, %q, %v", ok, location, err)
+	return ok, location, err
 }
 
 func (r *logger) ResolveBlob(ctx context.Context, repoName string, digest oci.Digest) (oci.Descriptor, error) {
