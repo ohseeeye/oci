@@ -84,6 +84,13 @@ type Options struct {
 	// SessionTTL sets how long an authenticated UI session stays valid.
 	// Zero or negative defaults to 24 hours.
 	SessionTTL time.Duration
+
+	// SessionStore persists or verifies authenticated UI sessions when
+	// Authenticate is set. When nil, ociui uses a process-local in-memory store.
+	// For multi-node/clustered deployments, pass NewHMACSessionStore with a
+	// shared secret or a custom SessionStore backed by shared storage (such as
+	// Redis).
+	SessionStore SessionStore
 }
 
 // New serves one registry in read-only mode. All references are
@@ -153,7 +160,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.auth != nil && r.URL.Path != "/_login" {
-		user, ok := h.auth.lookupSession(r)
+		user, ok, err := h.auth.lookupSession(r)
+		if err != nil {
+			log.Printf("session lookup: %v", err)
+			http.Error(w, "session store error", http.StatusInternalServerError)
+			return
+		}
 		if !ok {
 			redirectToLogin(w, r)
 			return

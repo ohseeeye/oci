@@ -43,10 +43,51 @@ handler := ociui.NewWithOptions(registry, &ociui.Options{
 ```
 
 When `Authenticate` is non-nil, unauthenticated UI requests redirect to `/_login`
-(non-`GET`/`HEAD` requests return `401`), sessions are stored in memory with an
-`HttpOnly; SameSite=Lax` cookie (`Options.SessionTTL` defaults to 24 hours),
-and the logged-in username is attached to each request's context via
-`ociui.UsernameFromContext` (or a custom `Options.ContextWithUser` hook).
+(non-`GET`/`HEAD` requests return `401`), sessions are stored via
+`Options.SessionStore` with an `HttpOnly; SameSite=Lax` cookie
+(`Options.SessionTTL` defaults to 24 hours), and the logged-in username is
+attached to each request's context via `ociui.UsernameFromContext` (or a custom
+`Options.ContextWithUser` hook).
+
+#### Sessions and multi-node deployments
+
+By default (`Options.SessionStore == nil`), `ociui` keeps sessions in a
+process-local in-memory map. This gives immediate server-side revocation on
+`POST /_logout` with zero configuration, but sessions are **not shared across
+replicas**—if you run multiple `ociui` instances behind a load balancer without
+sticky sessions, requests routed to another instance will redirect back to
+`/_login`.
+
+To run `ociui` across multiple nodes, configure `Options.SessionStore`:
+
+- **Stateless HMAC (built-in, no external dependencies):** pass
+  `ociui.NewHMACSessionStore(secret, oldSecrets...)` with a shared secret
+  configured on every replica. Additional verification-only secrets can be
+  passed for zero-downtime key rotation:
+
+  ```go
+  handler := ociui.NewWithOptions(registry, &ociui.Options{
+      AllowManage:  true,
+      Authenticate: verifyCredentials,
+      SessionStore: ociui.NewHMACSessionStore(sharedSecret),
+  })
+  ```
+
+  *Implications:* Because HMAC tokens are stateless, `Delete` is a no-op—signing
+  out clears the browser cookie, but a previously copied cookie remains valid
+  until `SessionTTL` expires. Tokens are signed (HMAC-SHA256), not encrypted,
+  so the username and expiry are base64-encoded inside the `HttpOnly` cookie.
+- **Shared stateful store (e.g., Redis or SQL):** implement the
+  `ociui.SessionStore` interface (`Create`, `Lookup`, `Delete`) if you need
+  both multi-node sessions and immediate server-side revocation on logout.
+  `ociui` still owns the `ociui_session` cookie attributes (`HttpOnly`,
+  `SameSite=Lax`, `Secure`, `MaxAge`, `Path=/`), and backend errors from
+  `Create`/`Lookup` return HTTP `500` rather than silently redirecting to
+  `/_login`.
+
+Other state inside `ociui` does not require cross-node coordination: CSRF
+protection uses Go's stateless `http.CrossOriginProtection`, and archive/TOC
+caches are best-effort per-instance caches.
 
 `New` panics for a nil registry. The caller owns backend construction,
 authentication, transport settings, middleware, and backend lifetime. There is no
