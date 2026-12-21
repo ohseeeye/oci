@@ -165,17 +165,22 @@ func (s *hmacSessionStore) Create(_ context.Context, username string, ttl time.D
 }
 
 func (s *hmacSessionStore) Lookup(_ context.Context, token string) (string, bool, error) {
+	username, ok := s.parseAndVerify(token)
+	return username, ok, nil
+}
+
+func (s *hmacSessionStore) parseAndVerify(token string) (string, bool) {
 	payloadEnc, sigEnc, ok := strings.Cut(token, ".")
 	if !ok || payloadEnc == "" || sigEnc == "" {
-		return "", false, nil
+		return "", false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(payloadEnc)
 	if err != nil || len(payload) < 1+8+1 || payload[0] != hmacTokenVersion {
-		return "", false, nil
+		return "", false
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(sigEnc)
 	if err != nil || len(sig) != sha256.Size {
-		return "", false, nil
+		return "", false
 	}
 
 	verified := false
@@ -186,14 +191,14 @@ func (s *hmacSessionStore) Lookup(_ context.Context, token string) (string, bool
 		}
 	}
 	if !verified {
-		return "", false, nil
+		return "", false
 	}
 
 	exp := time.Unix(0, int64(binary.BigEndian.Uint64(payload[1:9])))
 	if !s.now().Before(exp) {
-		return "", false, nil
+		return "", false
 	}
-	return string(payload[9:]), true, nil
+	return string(payload[9:]), true
 }
 
 func (s *hmacSessionStore) Delete(_ context.Context, _ string) error {
@@ -237,20 +242,28 @@ func (a *uiAuth) createSession(ctx context.Context, username string) (string, er
 	return a.store.Create(ctx, username, a.ttl)
 }
 
-func (a *uiAuth) lookupSession(r *http.Request) (string, bool, error) {
+func sessionCookieValue(r *http.Request) (string, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
+		return "", false
+	}
+	return c.Value, true
+}
+
+func (a *uiAuth) lookupSession(r *http.Request) (string, bool, error) {
+	token, ok := sessionCookieValue(r)
+	if !ok {
 		return "", false, nil
 	}
-	return a.store.Lookup(r.Context(), c.Value)
+	return a.store.Lookup(r.Context(), token)
 }
 
 func (a *uiAuth) deleteSession(r *http.Request) error {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
+	token, ok := sessionCookieValue(r)
+	if !ok {
 		return nil
 	}
-	return a.store.Delete(r.Context(), c.Value)
+	return a.store.Delete(r.Context(), token)
 }
 
 func (a *uiAuth) withUserContext(ctx context.Context, username string) context.Context {
