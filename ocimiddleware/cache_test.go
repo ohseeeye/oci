@@ -249,6 +249,7 @@ func TestTagFallbackErrors(t *testing.T) {
 		{"transport timeout", context.DeadlineExceeded, true},
 		{"eof", io.EOF, true},
 		{"unexpected eof", io.ErrUnexpectedEOF, true},
+		{"no peers", ocimiddleware.ErrNoPeers, true},
 		{"not found", oci.ErrManifestUnknown, false},
 		{"repository missing", oci.ErrNameUnknown, false},
 		{"unauthorized", oci.ErrUnauthorized, false},
@@ -597,10 +598,240 @@ func TestConstructorAndTagHistory(t *testing.T) {
 	require.Error(t, err)
 	_, err = ocimiddleware.Cache(sparse(), nil, nil)
 	require.Error(t, err)
+	_, err = ocimiddleware.Cache(sparse(), sparse(), &ocimiddleware.CacheOptions{TagTTL: -time.Second})
+	require.Error(t, err)
 	upstream := ocimem.New()
 	pushIndex(t, upstream, "latest", "first")
 	r := wrap(t, upstream, sparse(), nil)
 	history, err := oci.All(r.(oci.TagHistory).TagHistory(t.Context(), "app", "latest", nil))
 	require.NoError(t, err)
 	require.Len(t, history, 1)
+}
+
+func TestTagTTL(t *testing.T) {
+	t.Run("caches until expiry then revalidates", func(t *testing.T) {
+		for _, cacheTags := range []bool{false, true} {
+			name := "TagTTL only"
+			if cacheTags {
+				name = "TagTTL with CacheTags"
+			}
+			t.Run(name, func(t *testing.T) {
+				upstream := &counted{Registry: ocimem.New()}
+				first, _ := pushIndex(t, upstream, "latest", "v1")
+				now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+				r := wrap(t, upstream, sparse(), &ocimiddleware.CacheOptions{
+					CacheTags: cacheTags,
+					TagTTL:    30 * time.Second,
+					Now:       func() time.Time { return now },
+				})
+
+				got, err := r.ResolveTag(t.Context(), "app", "latest")
+				require.NoError(t, err)
+				require.Equal(t, first.Digest, got.Digest)
+				require.Equal(t, int64(1), upstream.tags.Load())
+
+				// Mutate upstream directly while TTL is still valid.
+				second, secondData := pushIndex(t, upstream, "latest", "v2")
+				now = now.Add(29 * time.Second)
+				got, err = r.ResolveTag(t.Context(), "app", "latest")
+				require.NoError(t, err)
+				require.Equal(t, first.Digest, got.Digest)
+				require.Equal(t, int64(1), upstream.tags.Load())
+
+				// At exact expiry (!now.Before(exp)), revalidate upstream.
+				now = now.Add(time.Second)
+				got, err = r.ResolveTag(t.Context(), "app", "latest")
+				require.NoError(t, err)
+				require.Equal(t, second.Digest, got.Digest)
+				require.Equal(t, int64(2), upstream.tags.Load())
+
+				// GetTag within refreshed TTL serves from cache without another upstream hit.
+				now = now.Add(10 * time.Second)
+				reader, err := r.GetTag(t.Context(), "app", "latest")
+				require.Equal(t, secondData, content(t, reader, err))
+				require.Equal(t, int64(2), upstream.tags.Load())
+			})
+		}
+	})
+
+	t.Run("cold start revalidates pre-populated cache backend", func(t *testing.T) {
+		upstream := &counted{Registry: ocimem.New()}
+		cache := sparse()
+		_, _ = pushIndex(t, cache, "latest", "stale-in-shared-bucket")
+		fresh, _ := pushIndex(t, upstream, "latest", "fresh-upstream")
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+		r := wrap(t, upstream, cache, &ocimiddleware.CacheOptions{
+			TagTTL: 30 * time.Second,
+			Now:    func() time.Time { return now },
+		})
+		got, err := r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, fresh.Digest, got.Digest)
+		require.Equal(t, int64(1), upstream.tags.Load())
+
+		// Subsequent call within TTL uses cache.
+		got, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, fresh.Digest, got.Digest)
+		require.Equal(t, int64(1), upstream.tags.Load())
+	})
+
+	t.Run("expired tag falls back on network error without refreshing TTL", func(t *testing.T) {
+		upstream := ocimem.New()
+		first, _ := pushIndex(t, upstream, "latest", "v1")
+		var upstreamErr error
+		proxy := &tagResolver{Registry: upstream, resolve: func(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
+			if upstreamErr != nil {
+				return oci.Descriptor{}, upstreamErr
+			}
+			return upstream.ResolveTag(ctx, repo, tag)
+		}}
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		var reports []error
+		r := wrap(t, proxy, sparse(), &ocimiddleware.CacheOptions{
+			TagTTL:              30 * time.Second,
+			FallbackTagsOnError: true,
+			Now:                 func() time.Time { return now },
+			OnError:             func(err error) { reports = append(reports, err) },
+		})
+
+		got, err := r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, first.Digest, got.Digest)
+
+		// Expire TTL and simulate upstream outage.
+		now = now.Add(30 * time.Second)
+		upstreamErr = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		got, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, first.Digest, got.Digest)
+		require.Len(t, reports, 1)
+
+		// Upstream recovers with a new digest; next call immediately revalidates (no TTL refresh on fallback).
+		second, _ := pushIndex(t, upstream, "latest", "v2")
+		upstreamErr = nil
+		got, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, second.Digest, got.Digest)
+	})
+
+	t.Run("upstream deletion after expiry invalidates cache", func(t *testing.T) {
+		upstream := ocimem.New()
+		_, _ = pushIndex(t, upstream, "latest", "v1")
+		var upstreamErr error
+		proxy := &tagResolver{Registry: upstream, resolve: func(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
+			if upstreamErr != nil {
+				return oci.Descriptor{}, upstreamErr
+			}
+			return upstream.ResolveTag(ctx, repo, tag)
+		}}
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		r := wrap(t, proxy, sparse(), &ocimiddleware.CacheOptions{
+			TagTTL:              30 * time.Second,
+			FallbackTagsOnError: true,
+			Now:                 func() time.Time { return now },
+		})
+
+		_, err := r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+
+		require.NoError(t, upstream.DeleteTag(t.Context(), "app", "latest"))
+		now = now.Add(30 * time.Second)
+		_, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.ErrorIs(t, err, oci.ErrManifestUnknown)
+
+		// A subsequent outage must not resurrect the deleted tag.
+		upstreamErr = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		_, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.ErrorIs(t, err, upstreamErr)
+	})
+
+	t.Run("push and delete through wrapper invalidate TTL immediately", func(t *testing.T) {
+		upstream := &counted{Registry: ocimem.New()}
+		first, _ := pushIndex(t, upstream, "latest", "v1")
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		r := wrap(t, upstream, sparse(), &ocimiddleware.CacheOptions{
+			TagTTL: time.Hour,
+			Now:    func() time.Time { return now },
+		})
+
+		got, err := r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, first.Digest, got.Digest)
+
+		second, _ := pushIndex(t, r, "latest", "v2")
+		got, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, second.Digest, got.Digest)
+
+		require.NoError(t, r.DeleteTag(t.Context(), "app", "latest"))
+		_, err = r.ResolveTag(t.Context(), "app", "latest")
+		require.ErrorIs(t, err, oci.ErrManifestUnknown)
+	})
+
+	t.Run("concurrent expiry shares one upstream revalidation", func(t *testing.T) {
+		upstream := ocimem.New()
+		first, _ := pushIndex(t, upstream, "latest", "v1")
+		second, _ := pushIndex(t, upstream, "latest", "v2")
+		_ = first
+
+		var calls atomic.Int64
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var gate atomic.Bool
+		proxy := &tagResolver{Registry: upstream, resolve: func(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
+			calls.Add(1)
+			if gate.Load() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			return upstream.ResolveTag(ctx, repo, tag)
+		}}
+		var nowMu sync.Mutex
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		r := wrap(t, proxy, sparse(), &ocimiddleware.CacheOptions{
+			TagTTL: 30 * time.Second,
+			Now: func() time.Time {
+				nowMu.Lock()
+				defer nowMu.Unlock()
+				return now
+			},
+		})
+
+		_, err := r.ResolveTag(t.Context(), "app", "latest")
+		require.NoError(t, err)
+		require.Equal(t, int64(1), calls.Load())
+
+		nowMu.Lock()
+		now = now.Add(30 * time.Second)
+		nowMu.Unlock()
+		gate.Store(true)
+
+		var wg sync.WaitGroup
+		results := make([]oci.Digest, 2)
+		errs := make([]error, 2)
+		for i := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				d, resolveErr := r.ResolveTag(t.Context(), "app", "latest")
+				results[i], errs[i] = d.Digest, resolveErr
+			}()
+		}
+		<-entered
+		// Give the second goroutine a brief moment to queue on the flight.
+		time.Sleep(15 * time.Millisecond)
+		close(release)
+		wg.Wait()
+
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		require.Equal(t, second.Digest, results[0])
+		require.Equal(t, second.Digest, results[1])
+		require.Equal(t, int64(2), calls.Load(), "concurrent expired waiters should share one upstream revalidation")
+	})
 }

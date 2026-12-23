@@ -36,7 +36,7 @@ The core module's library packages use only the Go standard library at runtime.
 | [`ocisqlite`](./ocisqlite/README.md) | Persistent registry with SQLite metadata and shared blob files; a separate Go module. |
 | [`ocis3`](./ocis3/README.md) | Experimental registry using only S3 objects via `pail-go`, including persistent tag history; a separate Go module. |
 | `ocimem` | Lightweight in-memory `oci.Registry` implementation, useful for testing and caching. |
-| [`ocimiddleware`](./ocimiddleware/README.md) | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, read-through caching, and operation logging. |
+| [`ocimiddleware`](./ocimiddleware/README.md) | Registry wrappers for read-only and immutable views, namespace prefixes, access control, repository routing, upstream pooling, read-through caching, and operation logging. |
 | [`ociserver`](./ociserver/README.md) | HTTP server that serves the OCI distribution protocol on top of any `oci.Registry`. |
 | [`ociui`](./ociui/README.md) | Embeddable web UI (`http.Handler`) for browsing repositories, manifests, blobs, referrers, tag history, and layer filesystems; a separate Go module. |
 | `ociunify` | Combines two registries into a single unified `oci.Registry`, with configurable read policy. |
@@ -82,9 +82,11 @@ children. Memory, layout (including per-repository layouts), SQLite, and S3 back
 support this option; it defaults to false and retains manifest validation.
 
 Digest content is cached automatically. Tags always resolve upstream unless
-`ocimiddleware.CacheOptions.CacheTags` is enabled; tag expiration belongs to the backend.
-Listings and referrers always go upstream. See [cache middleware](./ocimiddleware/README.md#cache)
-for lifecycle, invalidation, and configuration details.
+`ocimiddleware.CacheOptions.TagTTL` or `CacheTags` is enabled. Combine with
+`ocimiddleware.Pool` to read through a dynamic pool of upstream peers with
+network-error failover. Listings and referrers always go upstream. See
+[cache middleware](./ocimiddleware/README.md#cache) for lifecycle, invalidation,
+and configuration details.
 
 ## Usage
 

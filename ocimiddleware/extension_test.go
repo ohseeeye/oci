@@ -51,6 +51,15 @@ var historyWrappers = []struct {
 		}
 		return wrapped
 	}},
+	{"Pool", "tenant/app", func(r oci.Registry) oci.Registry {
+		wrapped, err := ocimiddleware.Pool(func(context.Context) ([]oci.Registry, error) {
+			return []oci.Registry{r}, nil
+		}, nil)
+		if err != nil {
+			panic(err)
+		}
+		return wrapped
+	}},
 }
 
 func requireTagHistory(t *testing.T, r oci.Registry) oci.TagHistory {

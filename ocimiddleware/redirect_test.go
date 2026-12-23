@@ -73,6 +73,15 @@ var directRedirectWrappers = []struct {
 	{"Selector", "tenant/app", func(r oci.Registry) oci.Registry {
 		return ocimiddleware.Selector(func(string) oci.Registry { return r })
 	}},
+	{"Pool", "tenant/app", func(r oci.Registry) oci.Registry {
+		wrapped, err := ocimiddleware.Pool(func(context.Context) ([]oci.Registry, error) {
+			return []oci.Registry{r}, nil
+		}, nil)
+		if err != nil {
+			panic(err)
+		}
+		return wrapped
+	}},
 }
 
 func TestRedirectWrappersForwardResultsAndErrors(t *testing.T) {
