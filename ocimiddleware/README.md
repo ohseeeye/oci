@@ -87,33 +87,19 @@ This package does not add authentication to an upstream client.
 ## Pool
 
 `ocimiddleware.Pool` distributes operations across a dynamic set of equivalent
-upstream `oci.Registry` peers (for example, multiple stateless primary registry
-instances sharing object storage) using round-robin selection:
+upstream peers (via `PeerProvider`) using round-robin selection:
 
 ```go
-pool, err := ocimiddleware.Pool(peerProvider, &ocimiddleware.PoolOptions{
-    OnFailover: func(err error) {
-        slog.Warn("upstream peer failed over", "error", err)
-    },
-})
-if err != nil {
-    return err
-}
+pool, err := ocimiddleware.Pool(peerProvider, nil)
 cached, err := ocimiddleware.Cache(pool, regionalCache, &ocimiddleware.CacheOptions{
     TagTTL:              30 * time.Second,
     FallbackTagsOnError: true,
 })
 ```
 
-- **Failover**: Read, resolve, list, tag-history, and redirect operations fail
-  over across remaining peers on transport/network errors. Authoritative
-  upstream responses (404, 401, 403, HTTP errors, TLS verification errors) and
-  caller context cancellation return immediately without retrying other peers.
-  Iterators only fail over if a network error happens before the first item is
-  yielded.
-- **Writes and deletes**: Delegated to a single selected peer without automatic
-  retry to avoid duplicating non-idempotent mutations or partially consumed
-  `io.Reader` streams.
-- **Empty pool**: Returning no non-nil peers fails with `ErrNoPeers`, which
-  `CacheOptions.FallbackTagsOnError` treats as an upstream connectivity failure.
-- **Capabilities**: Preserves `oci.TagHistory` and `ociserver.Redirecter`.
+- Read, resolve, list, `TagHistory`, and `Redirect` operations fail over on
+  network/transport errors (iterators only before yielding the first item).
+  Authoritative upstream errors and caller cancellation never fail over.
+- Write and delete operations route to a single peer without automatic retry.
+- Empty peer sets return `ErrNoPeers` (handled by `FallbackTagsOnError`).
+- Preserves `oci.TagHistory` and `ociserver.Redirecter`.
