@@ -2,11 +2,15 @@ package ociui
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,19 +32,190 @@ func UsernameFromContext(ctx context.Context) (string, bool) {
 	return u, ok && u != ""
 }
 
+// SessionStore persists or verifies authenticated UI sessions.
+// Implementations must be safe for concurrent use.
+//
+// Create produces the opaque token stored in the ociui_session cookie, so the
+// same interface supports both stateful backends (in-memory, Redis, SQL) and
+// stateless signed tokens (such as NewHMACSessionStore).
+type SessionStore interface {
+	// Create issues a session token for username valid for ttl.
+	Create(ctx context.Context, username string, ttl time.Duration) (token string, err error)
+
+	// Lookup resolves token to a username.
+	// Returning ("", false, nil) indicates the token is missing, invalid, or
+	// expired. A non-nil error indicates a backend failure.
+	Lookup(ctx context.Context, token string) (username string, ok bool, err error)
+
+	// Delete invalidates token on logout. Stateless implementations may no-op.
+	Delete(ctx context.Context, token string) error
+}
+
 type uiSession struct {
 	username  string
 	expiresAt time.Time
+}
+
+type memorySessionStore struct {
+	now func() time.Time
+
+	mu       sync.Mutex
+	sessions map[string]uiSession
+}
+
+func newMemorySessionStore() *memorySessionStore {
+	return &memorySessionStore{
+		now:      time.Now,
+		sessions: make(map[string]uiSession),
+	}
+}
+
+func (s *memorySessionStore) Create(_ context.Context, username string, ttl time.Duration) (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate session token: %w", err)
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	now := s.now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, sess := range s.sessions {
+		if !now.Before(sess.expiresAt) {
+			delete(s.sessions, k)
+		}
+	}
+	s.sessions[token] = uiSession{
+		username:  username,
+		expiresAt: now.Add(ttl),
+	}
+	return token, nil
+}
+
+func (s *memorySessionStore) Lookup(_ context.Context, token string) (string, bool, error) {
+	now := s.now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[token]
+	if !ok {
+		return "", false, nil
+	}
+	if !now.Before(sess.expiresAt) {
+		delete(s.sessions, token)
+		return "", false, nil
+	}
+	return sess.username, true, nil
+}
+
+func (s *memorySessionStore) Delete(_ context.Context, token string) error {
+	s.mu.Lock()
+	delete(s.sessions, token)
+	s.mu.Unlock()
+	return nil
+}
+
+const hmacTokenVersion byte = 1
+
+type hmacSessionStore struct {
+	keys [][]byte
+	now  func() time.Time
+}
+
+// NewHMACSessionStore returns a stateless SessionStore that signs session
+// tokens with HMAC-SHA256 using secret. Additional verification-only secrets
+// may be supplied to support zero-downtime key rotation.
+//
+// Tokens issued by one instance are accepted by any other instance configured
+// with the same secret, making this store suitable for clustered deployments
+// without shared storage. Because it is stateless, Delete is a no-op: logout
+// clears the browser cookie, but a previously copied token remains valid until
+// its TTL expires.
+//
+// NewHMACSessionStore panics if secret is empty.
+func NewHMACSessionStore(secret []byte, additionalSecrets ...[]byte) SessionStore {
+	if len(secret) == 0 {
+		panic("ociui: HMAC session secret is required")
+	}
+	keys := make([][]byte, 0, 1+len(additionalSecrets))
+	keys = append(keys, append([]byte(nil), secret...))
+	for _, extra := range additionalSecrets {
+		if len(extra) > 0 {
+			keys = append(keys, append([]byte(nil), extra...))
+		}
+	}
+	return &hmacSessionStore{
+		keys: keys,
+		now:  time.Now,
+	}
+}
+
+func (s *hmacSessionStore) Create(_ context.Context, username string, ttl time.Duration) (string, error) {
+	if username == "" {
+		return "", fmt.Errorf("session username is required")
+	}
+	exp := s.now().Add(ttl).UnixNano()
+	payload := make([]byte, 1+8+len(username))
+	payload[0] = hmacTokenVersion
+	binary.BigEndian.PutUint64(payload[1:9], uint64(exp))
+	copy(payload[9:], username)
+
+	sig := computeHMAC(s.keys[0], payload)
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+func (s *hmacSessionStore) Lookup(_ context.Context, token string) (string, bool, error) {
+	username, ok := s.parseAndVerify(token)
+	return username, ok, nil
+}
+
+func (s *hmacSessionStore) parseAndVerify(token string) (string, bool) {
+	payloadEnc, sigEnc, ok := strings.Cut(token, ".")
+	if !ok || payloadEnc == "" || sigEnc == "" {
+		return "", false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(payloadEnc)
+	if err != nil || len(payload) < 1+8+1 || payload[0] != hmacTokenVersion {
+		return "", false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(sigEnc)
+	if err != nil || len(sig) != sha256.Size {
+		return "", false
+	}
+
+	verified := false
+	for _, key := range s.keys {
+		if hmac.Equal(sig, computeHMAC(key, payload)) {
+			verified = true
+			break
+		}
+	}
+	if !verified {
+		return "", false
+	}
+
+	exp := time.Unix(0, int64(binary.BigEndian.Uint64(payload[1:9])))
+	if !s.now().Before(exp) {
+		return "", false
+	}
+	return string(payload[9:]), true
+}
+
+func (s *hmacSessionStore) Delete(_ context.Context, _ string) error {
+	return nil
+}
+
+func computeHMAC(key, payload []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(payload)
+	return mac.Sum(nil)
 }
 
 type uiAuth struct {
 	authenticate    func(ctx context.Context, username, password string) error
 	contextWithUser func(ctx context.Context, username string) context.Context
 	ttl             time.Duration
-	now             func() time.Time
-
-	mu       sync.Mutex
-	sessions map[string]uiSession
+	store           SessionStore
 }
 
 func newUIAuth(opts *Options) *uiAuth {
@@ -51,65 +226,44 @@ func newUIAuth(opts *Options) *uiAuth {
 	if ttl <= 0 {
 		ttl = defaultSessionTTL
 	}
+	store := opts.SessionStore
+	if store == nil {
+		store = newMemorySessionStore()
+	}
 	return &uiAuth{
 		authenticate:    opts.Authenticate,
 		contextWithUser: opts.ContextWithUser,
 		ttl:             ttl,
-		now:             time.Now,
-		sessions:        make(map[string]uiSession),
+		store:           store,
 	}
 }
 
-func (a *uiAuth) createSession(username string) (string, error) {
-	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate session token: %w", err)
-	}
-	token := base64.RawURLEncoding.EncodeToString(raw[:])
-	now := a.now()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for k, s := range a.sessions {
-		if !now.Before(s.expiresAt) {
-			delete(a.sessions, k)
-		}
-	}
-	a.sessions[token] = uiSession{
-		username:  username,
-		expiresAt: now.Add(a.ttl),
-	}
-	return token, nil
+func (a *uiAuth) createSession(ctx context.Context, username string) (string, error) {
+	return a.store.Create(ctx, username, a.ttl)
 }
 
-func (a *uiAuth) lookupSession(r *http.Request) (string, bool) {
+func sessionCookieValue(r *http.Request) (string, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
 		return "", false
 	}
-	now := a.now()
+	return c.Value, true
+}
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s, ok := a.sessions[c.Value]
+func (a *uiAuth) lookupSession(r *http.Request) (string, bool, error) {
+	token, ok := sessionCookieValue(r)
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
-	if !now.Before(s.expiresAt) {
-		delete(a.sessions, c.Value)
-		return "", false
-	}
-	return s.username, true
+	return a.store.Lookup(r.Context(), token)
 }
 
-func (a *uiAuth) deleteSession(r *http.Request) {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
-		return
+func (a *uiAuth) deleteSession(r *http.Request) error {
+	token, ok := sessionCookieValue(r)
+	if !ok {
+		return nil
 	}
-	a.mu.Lock()
-	delete(a.sessions, c.Value)
-	a.mu.Unlock()
+	return a.store.Delete(r.Context(), token)
 }
 
 func (a *uiAuth) withUserContext(ctx context.Context, username string) context.Context {
@@ -162,7 +316,13 @@ func renderAuthBar(w io.Writer, r *http.Request) {
 
 func (h *handler) handleLoginPage(w http.ResponseWriter, r *http.Request) error {
 	next := safeReturnPath(r.URL.Query().Get("next"), "/")
-	if _, ok := h.auth.lookupSession(r); ok {
+	_, ok, err := h.auth.lookupSession(r)
+	if err != nil {
+		log.Printf("session lookup: %v", err)
+		http.Error(w, "session store error", http.StatusInternalServerError)
+		return nil
+	}
+	if ok {
 		http.Redirect(w, r, next, http.StatusSeeOther)
 		return nil
 	}
@@ -207,9 +367,11 @@ func (h *handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) erro
 		w.WriteHeader(http.StatusUnauthorized)
 		return h.renderLoginPage(w, next, "Invalid username or password.")
 	}
-	token, err := h.auth.createSession(username)
+	token, err := h.auth.createSession(r.Context(), username)
 	if err != nil {
-		return err
+		log.Printf("session create: %v", err)
+		http.Error(w, "session store error", http.StatusInternalServerError)
+		return nil
 	}
 	h.auth.setSessionCookie(w, r, token)
 	http.Redirect(w, r, next, http.StatusSeeOther)
@@ -217,7 +379,9 @@ func (h *handler) handleLoginSubmit(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (h *handler) handleLogout(w http.ResponseWriter, r *http.Request) error {
-	h.auth.deleteSession(r)
+	if err := h.auth.deleteSession(r); err != nil {
+		log.Printf("session delete: %v", err)
+	}
 	h.auth.clearSessionCookie(w, r)
 	http.Redirect(w, r, "/_login", http.StatusSeeOther)
 	return nil
