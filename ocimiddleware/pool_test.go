@@ -302,11 +302,9 @@ func TestCacheWithPoolOverHTTPFailoverAndFallback(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	edge := wrap(t, pool, sparse(), &ocimiddleware.CacheOptions{
-		TagTTL:              30 * time.Second,
+		TagTTL:              25 * time.Millisecond,
 		FallbackTagsOnError: true,
-		Now:                 func() time.Time { return now },
 	})
 
 	got, err := edge.ResolveTag(t.Context(), "app", "latest")
@@ -317,7 +315,7 @@ func TestCacheWithPoolOverHTTPFailoverAndFallback(t *testing.T) {
 	// Primary 1 goes down; after TTL expiry edge fails over to Primary 2.
 	srv1.Close()
 	v2, _ := pushIndex(t, primaryStore, "latest", "v2")
-	now = now.Add(30 * time.Second)
+	time.Sleep(30 * time.Millisecond)
 	got, err = edge.ResolveTag(t.Context(), "app", "latest")
 	require.NoError(t, err)
 	require.Equal(t, v2.Digest, got.Digest)
@@ -327,7 +325,7 @@ func TestCacheWithPoolOverHTTPFailoverAndFallback(t *testing.T) {
 	mu.Lock()
 	peers = nil
 	mu.Unlock()
-	now = now.Add(30 * time.Second)
+	time.Sleep(30 * time.Millisecond)
 	got, err = edge.ResolveTag(t.Context(), "app", "latest")
 	require.NoError(t, err)
 	require.Equal(t, v2.Digest, got.Digest)

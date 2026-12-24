@@ -77,9 +77,10 @@ func renderDer(w io.Writer, b []byte) error {
 
 		fmt.Fprintf(w, "                Public-Key: (%d bit)\n", bits)
 		fmt.Fprintf(w, "                pub:")
-		bs := []byte{0x04} // uncompressed public keys start with 04?
-		bs = append(bs, p.X.Bytes()...)
-		bs = append(bs, p.Y.Bytes()...)
+		bs, err := p.Bytes()
+		if err != nil {
+			return err
+		}
 		for i, b := range bs {
 			if i%15 == 0 {
 				fmt.Fprintf(w, "\n                    ")

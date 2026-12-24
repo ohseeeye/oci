@@ -1,6 +1,6 @@
 module github.com/ohseeeye/oci/ocisqlite
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/ohseeeye/oci v0.0.5

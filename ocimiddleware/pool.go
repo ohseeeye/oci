@@ -7,6 +7,7 @@ import (
 	"io"
 	"iter"
 	"net/http"
+	"slices"
 	"sync/atomic"
 
 	"github.com/ohseeeye/oci"
@@ -72,20 +73,14 @@ func (p *poolRegistry) candidates(ctx context.Context) ([]oci.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cands []oci.Registry
-	for i, r := range raw {
-		if r == nil {
-			if cands == nil {
-				cands = append(make([]oci.Registry, 0, len(raw)-1), raw[:i]...)
+	cands := raw
+	if slices.Contains(raw, nil) {
+		cands = make([]oci.Registry, 0, len(raw))
+		for _, r := range raw {
+			if r != nil {
+				cands = append(cands, r)
 			}
-			continue
 		}
-		if cands != nil {
-			cands = append(cands, r)
-		}
-	}
-	if cands == nil {
-		cands = raw
 	}
 	if len(cands) == 0 {
 		return nil, ErrNoPeers

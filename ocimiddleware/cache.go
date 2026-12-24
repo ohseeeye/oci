@@ -30,9 +30,6 @@ type CacheOptions struct {
 	// When combined with FallbackTagsOnError, an expired tag that fails upstream
 	// with a network error still falls back to the last cached assignment.
 	TagTTL time.Duration
-	// Now returns the current time for TagTTL expiration. Nil defaults to
-	// time.Now.
-	Now func() time.Time
 	// FallbackTagsOnError remembers successful tag lookups and serves the last
 	// cached assignment if upstream fails with a network error. Default false.
 	// With CacheTags false and TagTTL zero, healthy lookups still always resolve
@@ -113,13 +110,6 @@ func cacheNetworkError(err error) bool {
 
 func (r *cacheRegistry) cacheTagsEnabled() bool {
 	return r.opts.CacheTags || r.opts.TagTTL > 0
-}
-
-func (r *cacheRegistry) now() time.Time {
-	if r.opts.Now != nil {
-		return r.opts.Now()
-	}
-	return time.Now()
 }
 
 func (r *cacheRegistry) state(repo string) *cacheRepoState {
@@ -232,7 +222,7 @@ func (r *cacheRegistry) ResolveTag(ctx context.Context, repo, tag string) (oci.D
 	s.mu.Unlock()
 	var tagExpiry time.Time
 	if r.opts.TagTTL > 0 {
-		tagExpiry = r.now().Add(r.opts.TagTTL)
+		tagExpiry = time.Now().Add(r.opts.TagTTL)
 	}
 	desc, err := r.Registry.ResolveTag(ctx, repo, tag)
 	if err != nil {
@@ -277,7 +267,7 @@ func (r *cacheRegistry) cachedTag(ctx context.Context, repo, tag string, checkTT
 	}
 	if checkTTL && r.opts.TagTTL > 0 {
 		exp, ok := s.tagExpires[tag]
-		if !ok || !r.now().Before(exp) {
+		if !ok || !time.Now().Before(exp) {
 			return oci.Descriptor{}, oci.ErrManifestUnknown
 		}
 	}
