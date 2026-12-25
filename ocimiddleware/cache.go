@@ -11,19 +11,30 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/ohseeeye/oci"
 )
 
-// CacheOptions configures the cache wrapper. Expiration belongs to the cache backend.
+// CacheOptions configures the cache wrapper. Expiration of blobs and manifests
+// belongs to the cache backend; TagTTL optionally bounds tag freshness in memory.
 type CacheOptions struct {
 	// CacheTags enables cached tag lookups. Default false: every tag is resolved
-	// upstream. Enabling it with a backend without expiration caches tags indefinitely.
+	// upstream unless TagTTL is positive. Enabling CacheTags with TagTTL == 0 on
+	// a backend without expiration caches tags indefinitely.
 	CacheTags bool
+	// TagTTL caches resolved tag assignments for up to this duration before
+	// revalidating upstream. Zero disables TTL-based tag caching (deferring to
+	// CacheTags). Setting TagTTL > 0 enables tag caching with in-memory
+	// expiration in this wrapper; a negative value returns an error from Cache.
+	// When combined with FallbackTagsOnError, an expired tag that fails upstream
+	// with a network error still falls back to the last cached assignment.
+	TagTTL time.Duration
 	// FallbackTagsOnError remembers successful tag lookups and serves the last
 	// cached assignment if upstream fails with a network error. Default false.
-	// With CacheTags false, healthy lookups still always resolve upstream.
-	// Not-found, HTTP errors, and caller cancellation never use this fallback.
+	// With CacheTags false and TagTTL zero, healthy lookups still always resolve
+	// upstream. Not-found, HTTP errors, and caller cancellation never use this
+	// fallback.
 	FallbackTagsOnError bool
 	// TempDir holds temporary blob downloads. Empty uses the system temporary directory.
 	TempDir string
@@ -46,6 +57,7 @@ type cacheRepoState struct {
 	mu         sync.Mutex
 	generation uint64
 	invalid    map[cacheKey]bool
+	tagExpires map[string]time.Time
 }
 
 var (
@@ -63,6 +75,9 @@ var (
 func Cache(upstream, cache oci.Registry, opts *CacheOptions) (oci.Registry, error) {
 	if upstream == nil || cache == nil {
 		return nil, fmt.Errorf("upstream and cache must be non-nil")
+	}
+	if opts != nil && opts.TagTTL < 0 {
+		return nil, fmt.Errorf("tag TTL must not be negative")
 	}
 	r := &cacheRegistry{Registry: upstream, cache: cache, flights: make(map[cacheKey]chan struct{}), repos: make(map[string]*cacheRepoState)}
 	if opts != nil {
@@ -90,7 +105,11 @@ func cacheNetworkError(err error) bool {
 		return cacheNetworkError(urlErr.Err)
 	}
 	var networkErr net.Error
-	return errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	return errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrNoPeers)
+}
+
+func (r *cacheRegistry) cacheTagsEnabled() bool {
+	return r.opts.CacheTags || r.opts.TagTTL > 0
 }
 
 func (r *cacheRegistry) state(repo string) *cacheRepoState {
@@ -98,7 +117,10 @@ func (r *cacheRegistry) state(repo string) *cacheRepoState {
 	defer r.mu.Unlock()
 	s := r.repos[repo]
 	if s == nil {
-		s = &cacheRepoState{invalid: make(map[cacheKey]bool)}
+		s = &cacheRepoState{
+			invalid:    make(map[cacheKey]bool),
+			tagExpires: make(map[string]time.Time),
+		}
 		r.repos[repo] = s
 	}
 	return s
@@ -170,13 +192,14 @@ func (r *cacheRegistry) ResolveManifest(ctx context.Context, repo string, digest
 	return r.Registry.ResolveManifest(ctx, repo, digest)
 }
 
-// ResolveTag resolves upstream unless CacheTags permits a cached assignment.
-// FallbackTagsOnError permits a saved assignment only on upstream network errors.
+// ResolveTag resolves upstream unless CacheTags or TagTTL permits a cached
+// assignment. FallbackTagsOnError permits a saved assignment only on upstream
+// network errors.
 func (r *cacheRegistry) ResolveTag(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
 	if err := ctx.Err(); err != nil {
 		return oci.Descriptor{}, err
 	}
-	if !r.opts.CacheTags && !r.opts.FallbackTagsOnError {
+	if !r.cacheTagsEnabled() && !r.opts.FallbackTagsOnError {
 		return r.Registry.ResolveTag(ctx, repo, tag)
 	}
 	release, err := r.acquire(ctx, cacheKey{repo, "tag", tag})
@@ -184,8 +207,8 @@ func (r *cacheRegistry) ResolveTag(ctx context.Context, repo, tag string) (oci.D
 		return oci.Descriptor{}, err
 	}
 	defer release()
-	if r.opts.CacheTags {
-		desc, err := r.cachedTag(ctx, repo, tag)
+	if r.cacheTagsEnabled() {
+		desc, err := r.cachedTag(ctx, repo, tag, true)
 		if err != nil && !cacheMissing(err) {
 			return oci.Descriptor{}, err
 		}
@@ -197,17 +220,21 @@ func (r *cacheRegistry) ResolveTag(ctx context.Context, repo, tag string) (oci.D
 	s.mu.Lock()
 	generation := s.generation
 	s.mu.Unlock()
+	var tagExpiry time.Time
+	if r.opts.TagTTL > 0 {
+		tagExpiry = time.Now().Add(r.opts.TagTTL)
+	}
 	desc, err := r.Registry.ResolveTag(ctx, repo, tag)
 	if err != nil {
 		if ctx.Err() != nil {
 			return oci.Descriptor{}, ctx.Err()
 		}
-		if r.opts.FallbackTagsOnError && cacheMissing(err) {
-			// Once upstream confirms a deletion, an outage must not resurrect it.
+		if (r.opts.FallbackTagsOnError || r.cacheTagsEnabled()) && cacheMissing(err) {
+			// Once upstream confirms a deletion, cached state or an outage must not resurrect it.
 			r.invalidate(cacheKey{repo, "tag", tag}, func() error { return r.cache.DeleteTag(ctx, repo, tag) })
 		}
 		if r.opts.FallbackTagsOnError && cacheNetworkError(err) {
-			cached, cacheErr := r.cachedTag(ctx, repo, tag)
+			cached, cacheErr := r.cachedTag(ctx, repo, tag, false)
 			if ctx.Err() != nil {
 				return oci.Descriptor{}, ctx.Err()
 			}
@@ -222,7 +249,7 @@ func (r *cacheRegistry) ResolveTag(ctx context.Context, repo, tag string) (oci.D
 		return oci.Descriptor{}, err
 	}
 	// Registry has no tag-only write. Populate its manifest to assign this tag.
-	reader, err := r.manifest(ctx, repo, desc.Digest, tag, generation)
+	reader, err := r.manifest(ctx, repo, desc.Digest, tag, tagExpiry, generation)
 	if err != nil {
 		r.report(err)
 	} else {
@@ -231,12 +258,18 @@ func (r *cacheRegistry) ResolveTag(ctx context.Context, repo, tag string) (oci.D
 	return desc, nil
 }
 
-func (r *cacheRegistry) cachedTag(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
+func (r *cacheRegistry) cachedTag(ctx context.Context, repo, tag string, checkTTL bool) (oci.Descriptor, error) {
 	s := r.state(repo)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.invalid[cacheKey{repo, "tag", tag}] {
 		return oci.Descriptor{}, oci.ErrManifestUnknown
+	}
+	if checkTTL && r.opts.TagTTL > 0 {
+		exp, ok := s.tagExpires[tag]
+		if !ok || !time.Now().Before(exp) {
+			return oci.Descriptor{}, oci.ErrManifestUnknown
+		}
 	}
 	desc, err := r.cache.ResolveTag(ctx, repo, tag)
 	if err != nil {
@@ -248,7 +281,7 @@ func (r *cacheRegistry) cachedTag(ctx context.Context, repo, tag string) (oci.De
 	return desc, nil
 }
 
-// GetTag resolves the tag according to CacheTags, then reads its manifest by digest.
+// GetTag resolves the tag according to CacheTags and TagTTL, then reads its manifest by digest.
 func (r *cacheRegistry) GetTag(ctx context.Context, repo, tag string) (oci.BlobReader, error) {
 	desc, err := r.ResolveTag(ctx, repo, tag)
 	if err != nil {
@@ -263,10 +296,10 @@ func (r *cacheRegistry) GetManifest(ctx context.Context, repo string, digest oci
 	s.mu.Lock()
 	generation := s.generation
 	s.mu.Unlock()
-	return r.manifest(ctx, repo, digest, "", generation)
+	return r.manifest(ctx, repo, digest, "", time.Time{}, generation)
 }
 
-func (r *cacheRegistry) manifest(ctx context.Context, repo string, digest oci.Digest, tag string, generation uint64) (oci.BlobReader, error) {
+func (r *cacheRegistry) manifest(ctx context.Context, repo string, digest oci.Digest, tag string, tagExpiry time.Time, generation uint64) (oci.BlobReader, error) {
 	k := cacheKey{repo, "manifest", digest.String()}
 	release, err := r.acquire(ctx, k)
 	if err != nil {
@@ -322,6 +355,9 @@ func (r *cacheRegistry) manifest(ctx context.Context, repo string, digest oci.Di
 			delete(s.invalid, k)
 			if tag != "" {
 				delete(s.invalid, cacheKey{repo, "tag", tag})
+				if r.opts.TagTTL > 0 {
+					s.tagExpires[tag] = tagExpiry
+				}
 			}
 		}
 	}
@@ -381,6 +417,9 @@ func (r *cacheRegistry) invalidate(k cacheKey, remove func() error) {
 	s.mu.Lock()
 	s.generation++
 	s.invalid[k] = true
+	if k.kind == "tag" {
+		delete(s.tagExpires, k.value)
+	}
 	err := remove()
 	s.mu.Unlock()
 	if !cacheMissing(err) {

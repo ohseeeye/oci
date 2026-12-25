@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ohseeeye/oci"
@@ -249,6 +250,7 @@ func TestTagFallbackErrors(t *testing.T) {
 		{"transport timeout", context.DeadlineExceeded, true},
 		{"eof", io.EOF, true},
 		{"unexpected eof", io.ErrUnexpectedEOF, true},
+		{"no peers", ocimiddleware.ErrNoPeers, true},
 		{"not found", oci.ErrManifestUnknown, false},
 		{"repository missing", oci.ErrNameUnknown, false},
 		{"unauthorized", oci.ErrUnauthorized, false},
@@ -597,10 +599,176 @@ func TestConstructorAndTagHistory(t *testing.T) {
 	require.Error(t, err)
 	_, err = ocimiddleware.Cache(sparse(), nil, nil)
 	require.Error(t, err)
+	_, err = ocimiddleware.Cache(sparse(), sparse(), &ocimiddleware.CacheOptions{TagTTL: -time.Second})
+	require.Error(t, err)
 	upstream := ocimem.New()
 	pushIndex(t, upstream, "latest", "first")
 	r := wrap(t, upstream, sparse(), nil)
 	history, err := oci.All(r.(oci.TagHistory).TagHistory(t.Context(), "app", "latest", nil))
 	require.NoError(t, err)
 	require.Len(t, history, 1)
+}
+
+func TestTagTTL(t *testing.T) {
+	t.Run("caches until expiry then revalidates", func(t *testing.T) {
+		for _, cacheTags := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				upstream := &counted{Registry: ocimem.New()}
+				first, _ := pushIndex(t, upstream, "latest", "v1")
+				r := wrap(t, upstream, sparse(), &ocimiddleware.CacheOptions{
+					CacheTags: cacheTags, TagTTL: 30 * time.Second,
+				})
+
+				got, err := r.ResolveTag(t.Context(), "app", "latest")
+				require.NoError(t, err)
+				require.Equal(t, first.Digest, got.Digest)
+				require.Equal(t, int64(1), upstream.tags.Load())
+
+				second, secondData := pushIndex(t, upstream, "latest", "v2")
+				time.Sleep(29 * time.Second)
+				got, err = r.ResolveTag(t.Context(), "app", "latest")
+				require.NoError(t, err)
+				require.Equal(t, first.Digest, got.Digest)
+				require.Equal(t, int64(1), upstream.tags.Load())
+
+				time.Sleep(time.Second)
+				got, err = r.ResolveTag(t.Context(), "app", "latest")
+				require.NoError(t, err)
+				require.Equal(t, second.Digest, got.Digest)
+				require.Equal(t, int64(2), upstream.tags.Load())
+
+				time.Sleep(10 * time.Second)
+				reader, err := r.GetTag(t.Context(), "app", "latest")
+				require.Equal(t, secondData, content(t, reader, err))
+				require.Equal(t, int64(2), upstream.tags.Load())
+			})
+		}
+	})
+
+	t.Run("cold start revalidates pre-populated cache backend", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			upstream := &counted{Registry: ocimem.New()}
+			cache := sparse()
+			pushIndex(t, cache, "latest", "stale")
+			fresh, _ := pushIndex(t, upstream, "latest", "fresh")
+			r := wrap(t, upstream, cache, &ocimiddleware.CacheOptions{TagTTL: 30 * time.Second})
+
+			got, err := r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+			require.Equal(t, fresh.Digest, got.Digest)
+			got, err = r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+			require.Equal(t, fresh.Digest, got.Digest)
+			require.Equal(t, int64(1), upstream.tags.Load())
+		})
+	})
+
+	t.Run("expired fallback and upstream deletion", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			upstream := ocimem.New()
+			first, _ := pushIndex(t, upstream, "latest", "v1")
+			var upstreamErr error
+			proxy := &tagResolver{Registry: upstream, resolve: func(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
+				if upstreamErr != nil {
+					return oci.Descriptor{}, upstreamErr
+				}
+				return upstream.ResolveTag(ctx, repo, tag)
+			}}
+			var reports []error
+			r := wrap(t, proxy, sparse(), &ocimiddleware.CacheOptions{
+				TagTTL: 30 * time.Second, FallbackTagsOnError: true,
+				OnError: func(err error) { reports = append(reports, err) },
+			})
+
+			got, err := r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+			require.Equal(t, first.Digest, got.Digest)
+
+			// Expired tag falls back on network error without refreshing TTL.
+			time.Sleep(30 * time.Second)
+			upstreamErr = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+			got, err = r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+			require.Equal(t, first.Digest, got.Digest)
+			require.Len(t, reports, 1)
+
+			// Recovery immediately sees the new digest.
+			second, _ := pushIndex(t, upstream, "latest", "v2")
+			upstreamErr = nil
+			got, err = r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+			require.Equal(t, second.Digest, got.Digest)
+
+			// Upstream deletion after expiry clears cache so a later outage cannot revive it.
+			require.NoError(t, upstream.DeleteTag(t.Context(), "app", "latest"))
+			time.Sleep(30 * time.Second)
+			_, err = r.ResolveTag(t.Context(), "app", "latest")
+			require.ErrorIs(t, err, oci.ErrManifestUnknown)
+			upstreamErr = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+			_, err = r.ResolveTag(t.Context(), "app", "latest")
+			require.ErrorIs(t, err, upstreamErr)
+		})
+	})
+
+	t.Run("local push and delete invalidate TTL immediately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			upstream := ocimem.New()
+			pushIndex(t, upstream, "latest", "v1")
+			r := wrap(t, upstream, sparse(), &ocimiddleware.CacheOptions{TagTTL: time.Hour})
+
+			_, err := r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+
+			second, _ := pushIndex(t, r, "latest", "v2")
+			got, err := r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+			require.Equal(t, second.Digest, got.Digest)
+
+			require.NoError(t, r.DeleteTag(t.Context(), "app", "latest"))
+			_, err = r.ResolveTag(t.Context(), "app", "latest")
+			require.ErrorIs(t, err, oci.ErrManifestUnknown)
+		})
+	})
+
+	t.Run("concurrent expiry shares one upstream revalidation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			upstream := ocimem.New()
+			second, _ := pushIndex(t, upstream, "latest", "v2")
+			var calls atomic.Int64
+			release := make(chan struct{})
+			var gate atomic.Bool
+			proxy := &tagResolver{Registry: upstream, resolve: func(ctx context.Context, repo, tag string) (oci.Descriptor, error) {
+				calls.Add(1)
+				if gate.Load() {
+					<-release
+				}
+				return upstream.ResolveTag(ctx, repo, tag)
+			}}
+			r := wrap(t, proxy, sparse(), &ocimiddleware.CacheOptions{TagTTL: 30 * time.Second})
+			_, err := r.ResolveTag(t.Context(), "app", "latest")
+			require.NoError(t, err)
+
+			time.Sleep(30 * time.Second)
+			gate.Store(true)
+
+			var wg sync.WaitGroup
+			var got [2]oci.Digest
+			var errs [2]error
+			for i := range 2 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					d, resolveErr := r.ResolveTag(t.Context(), "app", "latest")
+					got[i], errs[i] = d.Digest, resolveErr
+				}()
+			}
+			synctest.Wait()
+			close(release)
+			wg.Wait()
+			require.NoError(t, errs[0])
+			require.NoError(t, errs[1])
+			require.Equal(t, [2]oci.Digest{second.Digest, second.Digest}, got)
+			require.Equal(t, int64(2), calls.Load())
+		})
+	})
 }
