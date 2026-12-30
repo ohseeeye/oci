@@ -34,3 +34,71 @@ func TestTagHistoryParameters(t *testing.T) {
 		t.Fatal("registry does not expose TagHistory")
 	}
 }
+
+type transparentWrapper struct {
+	oci.Registry
+}
+
+func (w transparentWrapper) Unwrap() oci.Registry { return w.Registry }
+
+type opaqueWrapper struct {
+	oci.Registry
+}
+
+type cyclicWrapper struct {
+	oci.Registry
+}
+
+func (w *cyclicWrapper) Unwrap() oci.Registry { return w }
+
+type customCap interface{ CustomTag() string }
+
+type customRegistry struct {
+	*oci.Funcs
+	tag string
+}
+
+func (c *customRegistry) CustomTag() string { return c.tag }
+
+type outerCustomWrapper struct {
+	oci.Registry
+	tag string
+}
+
+func (w *outerCustomWrapper) Unwrap() oci.Registry { return w.Registry }
+func (w *outerCustomWrapper) CustomTag() string    { return w.tag }
+
+func TestAsAndUnwrapper(t *testing.T) {
+	if _, ok := oci.As[oci.TagHistory](nil); ok {
+		t.Fatal("As(nil) unexpectedly matched")
+	}
+
+	inner := &tagHistoryRegistry{Funcs: &oci.Funcs{}}
+	wrapped := transparentWrapper{Registry: transparentWrapper{Registry: inner}}
+	got, ok := oci.As[oci.TagHistory](wrapped)
+	if !ok || got != inner {
+		t.Fatalf("As[TagHistory](wrapped) = (%v, %t); want inner", got, ok)
+	}
+
+	// Non-Unwrapper stops traversal cleanly (guards cannot be bypassed).
+	opaque := opaqueWrapper{Registry: inner}
+	if _, ok := oci.As[oci.TagHistory](opaque); ok {
+		t.Fatal("As[TagHistory] bypassed opaque wrapper")
+	}
+
+	// Outermost implementation wins over inner implementation.
+	innerCap := &customRegistry{Funcs: &oci.Funcs{}, tag: "inner"}
+	outerCap := &outerCustomWrapper{Registry: innerCap, tag: "outer"}
+	capGot, ok := oci.As[customCap](transparentWrapper{Registry: outerCap})
+	if !ok || capGot.CustomTag() != "outer" {
+		t.Fatalf("As[customCap] = (%v, %t); want outer", capGot, ok)
+	}
+
+	// Self-referencing Unwrap does not infinite loop.
+	cyc := &cyclicWrapper{FuncsOrNil()}
+	if _, ok := oci.As[oci.TagHistory](cyc); ok {
+		t.Fatal("cyclic wrapper unexpectedly matched TagHistory")
+	}
+}
+
+func FuncsOrNil() oci.Registry { return &oci.Funcs{} }

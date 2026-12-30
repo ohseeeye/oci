@@ -104,8 +104,14 @@ var errCannotOverwriteTag = fmt.Errorf("%w: cannot overwrite tag", oci.ErrDenied
 func (r *Registry) PushManifest(ctx context.Context, repoName string, data []byte, mediaType string, params *oci.PushManifestParameters) (oci.TaggedDescriptor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if params != nil && params.IfMatch != "" {
+	if params != nil && (params.IfMatch != "" || params.IfNoneMatch != "") {
+		if params.IfMatch != "" && params.IfNoneMatch != "" {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match and If-None-Match cannot both be set", oci.ErrManifestInvalid)
+		}
 		if len(params.Tags) != 1 {
+			if params.IfNoneMatch != "" {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match requires exactly one tag", oci.ErrManifestInvalid)
+			}
 			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match requires exactly one tag", oci.ErrManifestInvalid)
 		}
 		if !ociref.IsValidRepository(repoName) || !ociref.IsValidTag(params.Tags[0]) {
@@ -115,8 +121,22 @@ func (r *Registry) PushManifest(ctx context.Context, repoName string, data []byt
 		if repo := r.repos[repoName]; repo != nil {
 			current = repo.tags[params.Tags[0]].Digest
 		}
-		if current == "" || params.IfMatch != strconv.Quote(current.String()) {
-			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+		if params.IfMatch != "" {
+			unq, err := strconv.Unquote(params.IfMatch)
+			if err != nil || oci.Digest(unq).Validate() != nil {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match must be a quoted digest", oci.ErrManifestInvalid)
+			}
+			if current == "" || params.IfMatch != strconv.Quote(current.String()) {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrPreconditionFailed)
+			}
+		}
+		if params.IfNoneMatch != "" {
+			if params.IfNoneMatch != "*" {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match only supports *", oci.ErrManifestInvalid)
+			}
+			if current != "" {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match failed: tag already exists", oci.ErrPreconditionFailed)
+			}
 		}
 	}
 	repo, err := r.makeRepo(repoName)

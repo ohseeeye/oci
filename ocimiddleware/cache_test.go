@@ -536,7 +536,7 @@ func TestWritesAndInvalidation(t *testing.T) {
 	_, second := pushIndex(t, upstream, "", "second")
 	params := &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: strconv.Quote(ocidigest.FromBytes([]byte("wrong")).String())}
 	_, err = r.PushManifest(t.Context(), "app", second, oci.MediaTypeImageIndex, params)
-	require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 	got, err := r.ResolveTag(t.Context(), "app", "latest")
 	require.NoError(t, err)
 	require.Equal(t, first.Digest, got.Digest)
@@ -586,7 +586,7 @@ func TestConditionalPushDiscoversAuthoritativeETag(t *testing.T) {
 	require.Equal(t, first.Digest, got.Digest)
 	require.False(t, client.SupportsIfMatch())
 	_, err = r.PushManifest(t.Context(), "app", firstData, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: strconv.Quote(first.Digest.String())})
-	require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 	require.True(t, client.SupportsIfMatch())
 	got, err = upstream.ResolveTag(t.Context(), "app", "latest")
 	require.NoError(t, err)

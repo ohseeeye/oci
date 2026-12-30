@@ -433,7 +433,7 @@ func TestConditionalManifestPush(t *testing.T) {
 	next, err := client.PushManifest(t.Context(), "example/app", second, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: condition})
 	require.NoError(t, err)
 	_, err = client.PushManifest(t.Context(), "example/app", first, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: condition})
-	require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 	require.ErrorContains(t, err, "If-Match does not match the current tag digest")
 	current, err := client.ResolveTag(t.Context(), "example/app", "latest")
 	require.NoError(t, err)
@@ -441,6 +441,14 @@ func TestConditionalManifestPush(t *testing.T) {
 	entries, err := oci.All(backend.TagHistory(t.Context(), "prefix/example/app", "latest", nil))
 	require.NoError(t, err)
 	require.Len(t, entries, 2, "middleware and client must preserve the condition on failed pushes")
+
+	// IfNoneMatch="*" works even on a cold client before SupportsIfMatch discovery.
+	coldClient := newManifestTestClient(t, srv)
+	require.False(t, coldClient.SupportsIfMatch())
+	_, err = coldClient.PushManifest(t.Context(), "example/app", first, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"create-only"}, IfNoneMatch: "*"})
+	require.NoError(t, err)
+	_, err = coldClient.PushManifest(t.Context(), "example/app", second, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"create-only"}, IfNoneMatch: "*"})
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 }
 
 func TestConditionalManifestPushNoFallback(t *testing.T) {
@@ -458,7 +466,7 @@ func TestConditionalManifestPushNoFallback(t *testing.T) {
 		calls.Add(1)
 		requests <- request{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("If-Match")}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
+		w.WriteHeader(http.StatusPreconditionFailed)
 		_, _ = w.Write([]byte(`{"errors":[{"code":"MANIFEST_INVALID","message":"If-Match does not match the current tag digest"}]}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -466,7 +474,7 @@ func TestConditionalManifestPushNoFallback(t *testing.T) {
 	_, err := client.ResolveTag(t.Context(), "example/app", "latest")
 	require.NoError(t, err)
 	result, err := client.PushManifest(t.Context(), "example/app", []byte("data"), oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: `"previous"`})
-	require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 	require.Empty(t, result.Tags)
 	require.Equal(t, oci.Descriptor{Digest: ocidigest.FromBytes([]byte("data")), Size: 4, MediaType: oci.MediaTypeImageIndex}, result.Descriptor)
 	require.EqualValues(t, 1, calls.Load(), "a conditional failure must not retry without the condition")

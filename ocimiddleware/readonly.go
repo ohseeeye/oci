@@ -46,9 +46,12 @@ type readOnlyUnsupported struct {
 }
 
 var (
-	_ oci.OhSeeEye = (*readOnlyRegistry)(nil)
-	_ redirecter   = (*readOnlyRegistry)(nil)
+	_ oci.OhSeeEye  = (*readOnlyRegistry)(nil)
+	_ oci.Unwrapper = (*readOnlyRegistry)(nil)
+	_ redirecter    = (*readOnlyRegistry)(nil)
 )
+
+func (r *readOnlyRegistry) Unwrap() oci.Registry { return r.r }
 
 func (r *readOnlyRegistry) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	return forwardTagHistory(ctx, r.r, repo, tag, params)

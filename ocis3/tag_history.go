@@ -46,7 +46,8 @@ func validateEvent(e tagEvent) error {
 // Losing writers leave unreachable events, which are never returned as history.
 // expected restricts manifest-deletion cleanup to a still-matching assignment.
 // ifMatch restricts tag creation to a currently live tag matching the quoted digest.
-func (r *Registry) changeTag(ctx context.Context, repo, tag string, desc oci.Descriptor, event string, expected oci.Digest, ifMatch string) error {
+// ifNoneMatch ("*") restricts tag creation to a tag that is not currently live.
+func (r *Registry) changeTag(ctx context.Context, repo, tag string, desc oci.Descriptor, event string, expected oci.Digest, ifMatch, ifNoneMatch string) error {
 	for range 64 {
 		current, etag, err := r.tagPointer(ctx, repo, tag)
 		absent := errors.Is(err, oci.ErrManifestUnknown)
@@ -55,13 +56,24 @@ func (r *Registry) changeTag(ctx context.Context, repo, tag string, desc oci.Des
 		}
 		if ifMatch != "" {
 			if absent || current.Event.Event != oci.TagHistoryEventCreated || ifMatch != strconv.Quote(current.Event.Descriptor.Digest.String()) {
-				return fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+				return fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrPreconditionFailed)
 			}
 			if _, err := r.resolveManifest(ctx, repo, current.Event.Descriptor.Digest); err != nil {
 				if errors.Is(err, oci.ErrManifestUnknown) {
-					return fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+					return fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrPreconditionFailed)
 				}
 				return err
+			}
+		}
+		if ifNoneMatch != "" {
+			if !absent && current.Event.Event == oci.TagHistoryEventCreated {
+				_, err := r.resolveManifest(ctx, repo, current.Event.Descriptor.Digest)
+				if err == nil {
+					return fmt.Errorf("%w: If-None-Match failed: tag already exists", oci.ErrPreconditionFailed)
+				}
+				if !errors.Is(err, oci.ErrManifestUnknown) {
+					return err
+				}
 			}
 		}
 		if event == oci.TagHistoryEventDeleted {

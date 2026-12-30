@@ -83,6 +83,21 @@ func TestError(t *testing.T) {
 	}
 }
 
+func TestPreconditionFailedError(t *testing.T) {
+	require.False(t, errors.Is(ErrPreconditionFailed, ErrManifestInvalid))
+	require.False(t, errors.Is(ErrManifestInvalid, ErrPreconditionFailed))
+
+	data, status := MarshalError(fmt.Errorf("%w: tag already exists", ErrPreconditionFailed))
+	require.Equal(t, http.StatusPreconditionFailed, status)
+	assertJSONEqual(t, rawJSONMessage(`{"errors":[{"code":"MANIFEST_INVALID","message":"precondition failed: tag already exists"}]}`), rawJSONMessage(data))
+
+	var wire WireErrors
+	require.NoError(t, json.Unmarshal(data, &wire))
+	httpErr := NewHTTPError(&wire, http.StatusPreconditionFailed, nil, data)
+	require.True(t, errors.Is(httpErr, ErrPreconditionFailed))
+	require.False(t, errors.Is(NewHTTPError(&wire, http.StatusBadRequest, nil, data), ErrPreconditionFailed))
+}
+
 // assertJSONEqual compares two values by marshaling them to JSON and comparing the results.
 func assertJSONEqual(t *testing.T, expected, actual any, msgAndArgs ...any) {
 	t.Helper()

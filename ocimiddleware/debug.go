@@ -47,9 +47,12 @@ type logger struct {
 }
 
 var (
-	_ oci.OhSeeEye = (*logger)(nil)
-	_ redirecter   = (*logger)(nil)
+	_ oci.OhSeeEye  = (*logger)(nil)
+	_ oci.Unwrapper = (*logger)(nil)
+	_ redirecter    = (*logger)(nil)
 )
+
+func (r *logger) Unwrap() oci.Registry { return r.r }
 
 func (r *logger) DeleteBlob(ctx context.Context, repoName string, digest oci.Digest) error {
 	r.logf("DeleteBlob %s %s {", repoName, digest)

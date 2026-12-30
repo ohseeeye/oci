@@ -49,7 +49,7 @@ func New(pers oci.Registry, cfg0 *ServerConfig) (*Server, error) {
 		cfg: cfg,
 		db:  pers,
 	}
-	if redirecter, ok := pers.(Redirecter); ok {
+	if redirecter, ok := oci.As[Redirecter](pers); ok {
 		s.redirect = redirecter
 	}
 	s.addRoutes()
@@ -96,7 +96,7 @@ func (s *Server) addRoutes() {
 	}
 
 	r.Route("/v2", func(r mux.Router) {
-		if authorizer, ok := s.db.(Authorizer); ok {
+		if authorizer, ok := oci.As[Authorizer](s.db); ok {
 			r.Use(func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					reference := mux.URLParam(r, "reference")
@@ -140,7 +140,7 @@ func (s *Server) addRoutes() {
 		r.Get("/*name/referrers/:digest", s.referrersGet())
 
 		// Experimental endpoints are registered only when the backend supports them.
-		if history, ok := s.db.(oci.TagHistory); ok {
+		if history, ok := oci.As[oci.TagHistory](s.db); ok {
 			r.Get("/*name/_oci/tag-history/:tag", s.tagHistoryGet(history))
 		}
 	})

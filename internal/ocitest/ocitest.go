@@ -372,11 +372,11 @@ func CheckConditionalManifestPush(t *testing.T, r oci.Registry) {
 		tags      []string
 		want      error
 	}{
-		{strconv.Quote(ocidigest.FromBytes(second).String()), []string{"latest"}, oci.ErrManifestInvalid},
+		{strconv.Quote(ocidigest.FromBytes(second).String()), []string{"latest"}, oci.ErrPreconditionFailed},
 		{"W/" + strconv.Quote(old.Digest.String()), []string{"latest"}, oci.ErrManifestInvalid},
 		{`"other", ` + strconv.Quote(old.Digest.String()), []string{"latest"}, oci.ErrManifestInvalid},
 		{"*", []string{"latest"}, oci.ErrManifestInvalid},
-		{strconv.Quote(old.Digest.String()), []string{"missing"}, oci.ErrManifestInvalid},
+		{strconv.Quote(old.Digest.String()), []string{"missing"}, oci.ErrPreconditionFailed},
 		{`""`, []string{"missing"}, oci.ErrManifestInvalid},
 		{old.Digest.String(), []string{"latest"}, oci.ErrManifestInvalid},
 		{strconv.Quote(old.Digest.String()), nil, oci.ErrManifestInvalid},
@@ -396,7 +396,7 @@ func CheckConditionalManifestPush(t *testing.T, r oci.Registry) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "failed conditions must not append history")
 	_, err = r.PushManifest(ctx, "absent/app", second, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: strconv.Quote(old.Digest.String())})
-	require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 	next, err := r.PushManifest(ctx, "example/app", second, oci.MediaTypeImageIndex, &oci.PushManifestParameters{Tags: []string{"latest"}, IfMatch: strconv.Quote(old.Digest.String())})
 	require.NoError(t, err)
 	entries, err = oci.All(history.TagHistory(ctx, "example/app", "latest", nil))
@@ -426,7 +426,7 @@ func CheckConditionalManifestPush(t *testing.T, r oci.Registry) {
 		for err := range errs {
 			if err == nil {
 				succeeded++
-			} else if errors.Is(err, oci.ErrManifestInvalid) {
+			} else if errors.Is(err, oci.ErrPreconditionFailed) {
 				rejected++
 			} else {
 				t.Fatalf("unexpected push error: %v", err)
@@ -437,6 +437,80 @@ func CheckConditionalManifestPush(t *testing.T, r oci.Registry) {
 		entries, err := oci.All(history.TagHistory(ctx, "example/app", "latest", nil))
 		require.NoError(t, err)
 		require.Len(t, entries, 4, "only the winning writer adds history")
+	})
+
+	t.Run("if-none-match", func(t *testing.T) {
+		// Invalid IfNoneMatch combinations return ErrManifestInvalid.
+		for _, params := range []*oci.PushManifestParameters{
+			{Tags: []string{"fresh"}, IfNoneMatch: `"sha256:abc"`},
+			{Tags: nil, IfNoneMatch: "*"},
+			{Tags: []string{"fresh", "extra"}, IfNoneMatch: "*"},
+			{Tags: []string{"latest"}, IfMatch: strconv.Quote(old.Digest.String()), IfNoneMatch: "*"},
+		} {
+			_, err := r.PushManifest(ctx, "example/app", conditionalIndex("inm-bad"), oci.MediaTypeImageIndex, params)
+			require.ErrorIs(t, err, oci.ErrManifestInvalid)
+		}
+
+		// Existing tag fails with ErrPreconditionFailed without publishing manifest or history.
+		blocked := conditionalIndex("inm-blocked")
+		_, err := r.PushManifest(ctx, "example/app", blocked, oci.MediaTypeImageIndex, &oci.PushManifestParameters{
+			Tags:        []string{"latest"},
+			IfNoneMatch: "*",
+		})
+		require.ErrorIs(t, err, oci.ErrPreconditionFailed)
+		_, err = r.ResolveManifest(ctx, "example/app", ocidigest.FromBytes(blocked))
+		require.ErrorIs(t, err, oci.ErrManifestUnknown)
+
+		// Creating a brand-new tag succeeds, and a second IfNoneMatch="*" fails.
+		created, err := r.PushManifest(ctx, "example/app", conditionalIndex("inm-v1"), oci.MediaTypeImageIndex, &oci.PushManifestParameters{
+			Tags:        []string{"created-once"},
+			IfNoneMatch: "*",
+		})
+		require.NoError(t, err)
+		_, err = r.PushManifest(ctx, "example/app", conditionalIndex("inm-v2"), oci.MediaTypeImageIndex, &oci.PushManifestParameters{
+			Tags:        []string{"created-once"},
+			IfNoneMatch: "*",
+		})
+		require.ErrorIs(t, err, oci.ErrPreconditionFailed)
+
+		// Deleting the tag allows IfNoneMatch="*" to create it again cleanly.
+		require.NoError(t, r.DeleteTag(ctx, "example/app", "created-once"))
+		recreated, err := r.PushManifest(ctx, "example/app", conditionalIndex("inm-v3"), oci.MediaTypeImageIndex, &oci.PushManifestParameters{
+			Tags:        []string{"created-once"},
+			IfNoneMatch: "*",
+		})
+		require.NoError(t, err)
+		require.NotEqual(t, created.Digest, recreated.Digest)
+
+		// Concurrent IfNoneMatch="*" creates on a brand-new tag: exactly one wins.
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		var wg sync.WaitGroup
+		for i := range 2 {
+			wg.Go(func() {
+				<-start
+				_, err := r.PushManifest(ctx, "example/inm-race", conditionalIndex(fmt.Sprintf("race-%d", i)), oci.MediaTypeImageIndex, &oci.PushManifestParameters{
+					Tags:        []string{"init"},
+					IfNoneMatch: "*",
+				})
+				errs <- err
+			})
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		succeeded, rejected := 0, 0
+		for err := range errs {
+			if err == nil {
+				succeeded++
+			} else if errors.Is(err, oci.ErrPreconditionFailed) {
+				rejected++
+			} else {
+				t.Fatalf("unexpected IfNoneMatch push error: %v", err)
+			}
+		}
+		require.Equal(t, 1, succeeded)
+		require.Equal(t, 1, rejected)
 	})
 }
 

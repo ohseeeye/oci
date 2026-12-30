@@ -58,18 +58,27 @@ func (c *Client) PushManifest(ctx context.Context, repo string, contents []byte,
 	if params != nil {
 		tags = params.Tags
 	}
+	if params != nil && params.IfMatch != "" && params.IfNoneMatch != "" {
+		return result, fmt.Errorf("%w: If-Match and If-None-Match cannot both be set", oci.ErrManifestInvalid)
+	}
+	if params != nil && params.IfNoneMatch != "" {
+		if len(tags) != 1 {
+			return result, fmt.Errorf("%w: If-None-Match requires exactly one tag", oci.ErrManifestInvalid)
+		}
+		return c.putManifest(ctx, repo, tags[0], nil, result, contents, "", params.IfNoneMatch)
+	}
 	if params != nil && params.IfMatch != "" && c.SupportsIfMatch() {
 		if len(tags) != 1 {
 			return result, fmt.Errorf("%w: If-Match requires exactly one tag", oci.ErrManifestInvalid)
 		}
 		// A conditional update targets the tag itself. Never fall back to an
 		// unconditional or bulk push when the precondition fails.
-		return c.putManifest(ctx, repo, tags[0], nil, result, contents, params.IfMatch)
+		return c.putManifest(ctx, repo, tags[0], nil, result, contents, params.IfMatch, "")
 	}
 
 	// Push by digest first, asking for all destination tags in the same request.
 	// Registries may ignore query tags; OCI-Tag identifies confirmed assignments.
-	result, err := c.putManifest(ctx, repo, result.Digest.String(), tags, result, contents, "")
+	result, err := c.putManifest(ctx, repo, result.Digest.String(), tags, result, contents, "", "")
 	bulkFailed := err != nil
 	if bulkFailed {
 		// HTTP 400 may mean bulk tagging is unsupported; retry each tag individually.
@@ -84,7 +93,7 @@ func (c *Client) PushManifest(ctx context.Context, repo string, contents []byte,
 		if !bulkFailed && slices.Contains(result.Tags, tag) {
 			continue
 		}
-		result, err = c.putManifest(ctx, repo, tag, nil, result, contents, "")
+		result, err = c.putManifest(ctx, repo, tag, nil, result, contents, "", "")
 		if err != nil {
 			return result, fmt.Errorf("creating tag %s failed: %w", tag, err)
 		}
@@ -92,7 +101,7 @@ func (c *Client) PushManifest(ctx context.Context, repo string, contents []byte,
 	return result, nil
 }
 
-func (c *Client) putManifest(ctx context.Context, repo string, tagOrDigest string, tags []string, result oci.TaggedDescriptor, contents []byte, ifMatch string) (oci.TaggedDescriptor, error) {
+func (c *Client) putManifest(ctx context.Context, repo string, tagOrDigest string, tags []string, result oci.TaggedDescriptor, contents []byte, ifMatch, ifNoneMatch string) (oci.TaggedDescriptor, error) {
 	u := manifestURLWithTags(repo, tagOrDigest, tags)
 	req, err := newRequest(ctx, http.MethodPut, u, bytes.NewReader(contents), pushScope(repo))
 	if err != nil {
@@ -101,6 +110,9 @@ func (c *Client) putManifest(ctx context.Context, repo string, tagOrDigest strin
 	req.Header.Set("Content-Type", result.MediaType)
 	if ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
+	}
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
 	}
 	req.ContentLength = result.Size
 	// Unlike c.do, keep error response headers so partial assignments are not lost.

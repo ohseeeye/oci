@@ -60,11 +60,11 @@ func TestConditionalManifestPushOverHTTP(t *testing.T) {
 	next, err := client.PushManifest(t.Context(), "example", data, oci.MediaTypeImageIndex, params)
 	require.NoError(t, err)
 	_, err = client.PushManifest(t.Context(), "example", data, oci.MediaTypeImageIndex, params)
-	require.ErrorIs(t, err, oci.ErrManifestInvalid)
+	require.ErrorIs(t, err, oci.ErrPreconditionFailed)
 	require.ErrorContains(t, err, "If-Match does not match the current tag digest")
 	var httpErr oci.HTTPError
 	require.ErrorAs(t, err, &httpErr)
-	require.Equal(t, 400, httpErr.StatusCode())
+	require.Equal(t, 412, httpErr.StatusCode())
 	current, err := client.ResolveTag(t.Context(), "example", "latest")
 	require.NoError(t, err)
 	require.Equal(t, next.Digest, current.Digest)
