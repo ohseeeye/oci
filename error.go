@@ -40,6 +40,7 @@ var errorStatuses = map[string]int{
 	ErrUnsupported.Code():         http.StatusBadRequest,
 	ErrTooManyRequests.Code():     http.StatusTooManyRequests,
 	ErrRangeInvalid.Code():        http.StatusRequestedRangeNotSatisfiable,
+	ErrPreconditionFailed.Code():  http.StatusPreconditionFailed,
 }
 
 // WireErrors is the JSON format used for error responses in
@@ -342,6 +343,12 @@ var (
 	// but does not assign any error code to it.
 	// We borrowed RANGE_INVALID from the Docker registry implementation, a de facto standard.
 	ErrRangeInvalid = NewError("invalid content range", "RANGE_INVALID", nil)
+
+	// ErrPreconditionFailed indicates that a conditional manifest push
+	// (such as PushManifestParameters.IfMatch or IfNoneMatch) did not match
+	// the current state of the target tag.
+	// ociserver maps this error to HTTP 412 Precondition Failed.
+	ErrPreconditionFailed = NewError("precondition failed", "PRECONDITION_FAILED", nil)
 )
 
 func appendHTTPStatusPrefix(buf []byte, statusCode int) []byte {

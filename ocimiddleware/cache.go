@@ -487,7 +487,7 @@ func (r *cacheRegistry) TagHistory(ctx context.Context, repo, tag string, params
 // Redirect delegates cached blob downloads when the cache backend supports redirects.
 // Cache misses return false so callers stream from upstream and populate the cache.
 func (r *cacheRegistry) Redirect(req *http.Request, desc oci.Descriptor, repo string) (bool, string, error) {
-	rd, ok := r.cache.(redirecter)
+	rd, ok := oci.As[redirecter](r.cache)
 	if !ok {
 		return false, "", nil
 	}

@@ -241,10 +241,21 @@ func (s *Server) manifestPut() http.HandlerFunc {
 			returnError(w, ErrManifestInvalid("If-Match requires a nonempty condition and a single tag reference"))
 			return
 		}
+		ifNoneMatchHeaders := r.Header.Values("If-None-Match")
+		ifNoneMatch := strings.Join(ifNoneMatchHeaders, ",")
+		if len(ifNoneMatchHeaders) > 0 && (strings.TrimSpace(ifNoneMatch) == "" || tag == "" || len(tags) != 1) {
+			returnError(w, ErrManifestInvalid("If-None-Match requires a nonempty condition and a single tag reference"))
+			return
+		}
+		if ifMatch != "" && ifNoneMatch != "" {
+			returnError(w, ErrManifestInvalid("If-Match and If-None-Match cannot both be set"))
+			return
+		}
 		params := &oci.PushManifestParameters{
-			Digest:  dgst,
-			Tags:    tags,
-			IfMatch: ifMatch,
+			Digest:      dgst,
+			Tags:        tags,
+			IfMatch:     ifMatch,
+			IfNoneMatch: ifNoneMatch,
 		}
 		result, err := s.db.PushManifest(r.Context(), name, b, contentType, params)
 		if digest := result.Digest.String(); digest != "" && !strings.ContainsAny(digest, "\r\n") {
@@ -272,6 +283,10 @@ func (s *Server) manifestPut() http.HandlerFunc {
 			}
 			if errors.Is(err, oci.ErrManifestBlobUnknown) {
 				returnError(w, ErrManifestBlobUnknown(err.Error()))
+				return
+			}
+			if errors.Is(err, oci.ErrPreconditionFailed) {
+				returnError(w, ErrPreconditionFailed(err.Error()))
 				return
 			}
 			if errors.Is(err, oci.ErrSizeInvalid) || errors.Is(err, oci.ErrManifestInvalid) {

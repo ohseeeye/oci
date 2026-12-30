@@ -36,9 +36,12 @@ type immutable struct {
 }
 
 var (
-	_ oci.OhSeeEye = immutable{}
-	_ redirecter   = immutable{}
+	_ oci.OhSeeEye  = immutable{}
+	_ oci.Unwrapper = immutable{}
+	_ redirecter    = immutable{}
 )
+
+func (r immutable) Unwrap() oci.Registry { return r.Registry }
 
 func (r immutable) TagHistory(ctx context.Context, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
 	return forwardTagHistory(ctx, r.Registry, repo, tag, params)

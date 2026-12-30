@@ -178,11 +178,11 @@ func TestManifestIfMatch(t *testing.T) {
 	}
 	second := strings.Replace(conditionIndex, `"manifests":[]`, `"manifests":[],"annotations":{"version":"two"}`, 1)
 	stale := conditionalPut(t, srv, target, second, strconv.Quote(ocidigest.FromBytes([]byte(second)).String()))
-	require.Equal(t, http.StatusBadRequest, stale.Code)
+	require.Equal(t, http.StatusPreconditionFailed, stale.Code)
 	var response oci.WireErrors
 	require.NoError(t, json.Unmarshal(stale.Body.Bytes(), &response))
 	require.Len(t, response.Errors, 1)
-	require.Equal(t, "MANIFEST_INVALID", response.Errors[0].Code())
+	require.Equal(t, "PRECONDITION_FAILED", response.Errors[0].Code())
 	require.Contains(t, response.Errors[0].Message, "If-Match does not match the current tag digest")
 	current, err := r.ResolveTag(t.Context(), "example/app", "latest")
 	require.NoError(t, err)
@@ -193,11 +193,44 @@ func TestManifestIfMatch(t *testing.T) {
 	digestURL := "/v2/example/app/manifests/" + ocidigest.FromBytes([]byte(second)).String()
 	require.Equal(t, http.StatusBadRequest, conditionalPut(t, srv, digestURL, second, etag).Code)
 	require.Equal(t, http.StatusBadRequest, conditionalPut(t, srv, target+"?tag=extra", second, etag).Code)
-	require.Equal(t, http.StatusBadRequest, conditionalPut(t, srv, "/v2/missing/app/manifests/latest", second, etag).Code)
+	require.Equal(t, http.StatusPreconditionFailed, conditionalPut(t, srv, "/v2/missing/app/manifests/latest", second, etag).Code)
 	require.Equal(t, http.StatusBadRequest, conditionalPut(t, srv, target, second, etag, etag).Code, "multiple header values are not supported")
 	require.Equal(t, http.StatusCreated, conditionalPut(t, srv, target, second, etag).Code)
 	// Normal pushes remain unconditional after a successful conditional update.
 	require.Equal(t, http.StatusCreated, conditionalPut(t, srv, target, conditionIndex).Code)
+}
+
+func TestManifestIfNoneMatch(t *testing.T) {
+	r := ocimem.New()
+	srv, err := New(r, nil)
+	require.NoError(t, err)
+	putINM := func(target, body string, ifNoneMatch string, ifMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, target, strings.NewReader(body))
+		req.Header.Set("Content-Type", oci.MediaTypeImageIndex)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		if ifMatch != "" {
+			req.Header.Set("If-Match", ifMatch)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	target := "/v2/example/app/manifests/first"
+	require.Equal(t, http.StatusCreated, putINM(target, conditionIndex, "*", "").Code)
+	conflict := putINM(target, conditionIndex, "*", "")
+	require.Equal(t, http.StatusPreconditionFailed, conflict.Code)
+	var response oci.WireErrors
+	require.NoError(t, json.Unmarshal(conflict.Body.Bytes(), &response))
+	require.Len(t, response.Errors, 1)
+	require.Equal(t, "PRECONDITION_FAILED", response.Errors[0].Code())
+
+	// Invalid If-None-Match forms return 400 Bad Request.
+	require.Equal(t, http.StatusBadRequest, putINM(target, conditionIndex, `"other"`, "").Code)
+	require.Equal(t, http.StatusBadRequest, putINM(target+"?tag=extra", conditionIndex, "*", "").Code)
+	require.Equal(t, http.StatusBadRequest, putINM(target, conditionIndex, "*", `"sha256:0000000000000000000000000000000000000000000000000000000000000000"`).Code)
 }
 
 func TestManifestPutReportsConfirmedResult(t *testing.T) {
@@ -313,4 +346,27 @@ func TestManifestIfMatchPassesThrough(t *testing.T) {
 	require.NotNil(t, got)
 	require.Equal(t, condition, got.IfMatch)
 	require.Equal(t, []string{"latest"}, got.Tags)
+}
+
+type unwrappedRegistry struct {
+	oci.Registry
+}
+
+func (u unwrappedRegistry) Unwrap() oci.Registry { return u.Registry }
+
+func TestServerDiscoversCapabilitiesViaUnwrapper(t *testing.T) {
+	inner := ocimem.New()
+	wrapped := unwrappedRegistry{Registry: inner}
+	srv, err := New(wrapped, nil)
+	require.NoError(t, err)
+
+	// Push a tag so tag history has an entry, then verify the experimental
+	// tag-history route was registered through oci.Unwrapper.
+	rec := conditionalPut(t, srv, "/v2/example/app/manifests/v1", conditionIndex)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	histRec := httptest.NewRecorder()
+	srv.ServeHTTP(histRec, httptest.NewRequest(http.MethodGet, "/v2/example/app/_oci/tag-history/v1", nil))
+	require.Equal(t, http.StatusOK, histRec.Code)
+	require.Contains(t, histRec.Body.String(), "org.opencontainers.distribution.tag.event")
 }

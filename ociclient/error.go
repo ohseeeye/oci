@@ -75,6 +75,8 @@ func makeError1(resp *http.Response, bodyData []byte) error {
 			err = oci.ErrDenied
 		case http.StatusTooManyRequests:
 			err = oci.ErrTooManyRequests
+		case http.StatusPreconditionFailed:
+			err = oci.ErrPreconditionFailed
 		case http.StatusBadRequest:
 			err = oci.ErrUnsupported
 		default:

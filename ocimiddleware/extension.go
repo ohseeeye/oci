@@ -14,7 +14,7 @@ type redirecter interface {
 }
 
 func forwardTagHistory(ctx context.Context, r oci.Registry, repo, tag string, params *oci.TagHistoryParameters) iter.Seq2[oci.Descriptor, error] {
-	history, ok := r.(oci.TagHistory)
+	history, ok := oci.As[oci.TagHistory](r)
 	if !ok {
 		return oci.ErrorSeq[oci.Descriptor](oci.ErrUnsupported)
 	}
@@ -22,7 +22,7 @@ func forwardTagHistory(ctx context.Context, r oci.Registry, repo, tag string, pa
 }
 
 func forwardRedirect(req *http.Request, r oci.Registry, desc oci.Descriptor, repo string) (bool, string, error) {
-	rd, ok := r.(redirecter)
+	rd, ok := oci.As[redirecter](r)
 	if !ok {
 		return false, "", nil
 	}

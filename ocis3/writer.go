@@ -148,11 +148,29 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	data = slices.Clone(data)
 	digest := ocidigest.FromBytes(data)
 	var tags []string
-	var ifMatch string
+	var ifMatch, ifNoneMatch string
 	if params != nil {
 		ifMatch = params.IfMatch
-		if ifMatch != "" && len(params.Tags) != 1 {
-			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match requires exactly one tag", oci.ErrManifestInvalid)
+		ifNoneMatch = params.IfNoneMatch
+		if ifMatch != "" && ifNoneMatch != "" {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match and If-None-Match cannot both be set", oci.ErrManifestInvalid)
+		}
+		if ifMatch != "" {
+			if len(params.Tags) != 1 {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match requires exactly one tag", oci.ErrManifestInvalid)
+			}
+			unq, err := strconv.Unquote(ifMatch)
+			if err != nil || oci.Digest(unq).Validate() != nil {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match must be a quoted digest", oci.ErrManifestInvalid)
+			}
+		}
+		if ifNoneMatch != "" {
+			if len(params.Tags) != 1 {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match requires exactly one tag", oci.ErrManifestInvalid)
+			}
+			if ifNoneMatch != "*" {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match only supports *", oci.ErrManifestInvalid)
+			}
 		}
 		if params.Digest != "" {
 			digest = params.Digest
@@ -189,12 +207,21 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 		current, err := r.ResolveTag(ctx, repo, tags[0])
 		if err != nil {
 			if errors.Is(err, oci.ErrNameUnknown) || errors.Is(err, oci.ErrManifestUnknown) {
-				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrPreconditionFailed)
 			}
 			return oci.TaggedDescriptor{}, err
 		}
 		if ifMatch != strconv.Quote(current.Digest.String()) {
-			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrPreconditionFailed)
+		}
+	}
+	if ifNoneMatch != "" {
+		_, err := r.ResolveTag(ctx, repo, tags[0])
+		if err == nil {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match failed: tag already exists", oci.ErrPreconditionFailed)
+		}
+		if !errors.Is(err, oci.ErrNameUnknown) && !errors.Is(err, oci.ErrManifestUnknown) {
+			return oci.TaggedDescriptor{}, err
 		}
 	}
 	if !r.allowSparseManifests {
@@ -251,7 +278,7 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 	historyDesc.ArtifactType = info.artifactType
 	var committed []string
 	for _, tag := range tags {
-		if err := r.changeTag(ctx, repo, tag, historyDesc, oci.TagHistoryEventCreated, "", ifMatch); err != nil {
+		if err := r.changeTag(ctx, repo, tag, historyDesc, oci.TagHistoryEventCreated, "", ifMatch, ifNoneMatch); err != nil {
 			return oci.TaggedDescriptor{Descriptor: desc, Tags: committed}, err
 		}
 		committed = append(committed, tag)

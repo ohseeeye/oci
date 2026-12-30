@@ -246,3 +246,13 @@ func ErrNotImplemented() *OCIError {
 		Message: "operation is not implemented",
 	}
 }
+
+// ErrPreconditionFailed is returned when a conditional manifest push
+// (If-Match or If-None-Match) does not match the target tag's current state.
+func ErrPreconditionFailed(details string) *OCIError {
+	return &OCIError{
+		status:  http.StatusPreconditionFailed,
+		Code:    "PRECONDITION_FAILED",
+		Message: fmt.Sprintf("precondition failed: %s", details),
+	}
+}

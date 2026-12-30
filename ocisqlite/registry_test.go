@@ -140,7 +140,7 @@ func TestConditionalManifestPushAcrossInstances(t *testing.T) {
 			require.Empty(t, winner, "only one writer may replace the observed tag")
 			winner = got.digest
 		} else {
-			require.ErrorIs(t, got.err, oci.ErrManifestInvalid)
+			require.ErrorIs(t, got.err, oci.ErrPreconditionFailed)
 			require.ErrorContains(t, got.err, "If-Match does not match the current tag digest")
 			loser = got.digest
 		}
@@ -170,10 +170,16 @@ func TestConditionalManifestPushMissingRepository(t *testing.T) {
 	r := newRegistry(t, dir)
 	data := manifestBytes(t, oci.IndexOrManifest{SchemaVersion: 2, MediaType: oci.MediaTypeImageIndex})
 	digest := ocidigest.FromBytes(data)
-	for _, tags := range [][]string{{"latest"}, {"latest", "latest"}} {
+	for _, tc := range []struct {
+		tags []string
+		want error
+	}{
+		{[]string{"latest"}, oci.ErrPreconditionFailed},
+		{[]string{"latest", "latest"}, oci.ErrManifestInvalid},
+	} {
 		_, err := r.PushManifest(t.Context(), "missing", data, oci.MediaTypeImageIndex,
-			&oci.PushManifestParameters{Tags: tags, IfMatch: strconv.Quote(digest.String())})
-		require.ErrorIs(t, err, oci.ErrManifestInvalid)
+			&oci.PushManifestParameters{Tags: tc.tags, IfMatch: strconv.Quote(digest.String())})
+		require.ErrorIs(t, err, tc.want)
 	}
 	repos, err := oci.All(r.Repositories(t.Context(), ""))
 	require.NoError(t, err)

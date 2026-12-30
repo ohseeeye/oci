@@ -85,7 +85,7 @@ func (r *Registry) DeleteManifest(ctx context.Context, repo string, digest oci.D
 	// Clear pointers before removing bytes so failure leaves a retryable manifest.
 	prefix := r.repoKey(repo, "_tags/")
 	err = r.list(ctx, prefix, "", func(key string) (bool, error) {
-		return true, r.changeTag(ctx, repo, strings.TrimPrefix(key, prefix), oci.Descriptor{}, oci.TagHistoryEventDeleted, digest, "")
+		return true, r.changeTag(ctx, repo, strings.TrimPrefix(key, prefix), oci.Descriptor{}, oci.TagHistoryEventDeleted, digest, "", "")
 	})
 	if err != nil {
 		return err
@@ -114,5 +114,5 @@ func (r *Registry) DeleteTag(ctx context.Context, repo, tag string) error {
 	if err := r.checkRepo(ctx, repo); err != nil {
 		return err
 	}
-	return r.changeTag(ctx, repo, tag, oci.Descriptor{}, oci.TagHistoryEventDeleted, "", "")
+	return r.changeTag(ctx, repo, tag, oci.Descriptor{}, oci.TagHistoryEventDeleted, "", "", "")
 }

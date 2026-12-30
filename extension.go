@@ -12,6 +12,39 @@ type OhSeeEye interface {
 	TagHistory
 }
 
+// Unwrapper is an optional interface implemented by [Registry] wrappers that
+// expose a single underlying Registry. Callers can use [As] to discover
+// optional capabilities (such as [TagHistory]) through transparent wrappers.
+//
+// Wrappers that enforce access control, rewrite repository names, or route
+// across multiple backends should not return an unguarded Registry from Unwrap
+// when doing so would bypass their behavior; instead they should implement any
+// supported optional interfaces directly.
+type Unwrapper interface {
+	Unwrap() Registry
+}
+
+// As walks r and any wrapped registries exposed via [Unwrapper], returning the
+// outermost value that implements T.
+func As[T any](r Registry) (T, bool) {
+	for r != nil {
+		if v, ok := r.(T); ok {
+			return v, true
+		}
+		u, ok := r.(Unwrapper)
+		if !ok {
+			break
+		}
+		next := u.Unwrap()
+		if next == r {
+			break
+		}
+		r = next
+	}
+	var zero T
+	return zero, false
+}
+
 // TagHistory is the proposed tag-history capability. It is independent of
 // Registry so callers can check for this operation with a type assertion
 // without requiring any other experimental API.

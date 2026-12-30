@@ -159,9 +159,24 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if params != nil && params.IfMatch != "" {
+	if params != nil && (params.IfMatch != "" || params.IfNoneMatch != "") {
+		if params.IfMatch != "" && params.IfNoneMatch != "" {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match and If-None-Match cannot both be set", oci.ErrManifestInvalid)
+		}
 		if len(tags) != 1 {
+			if params.IfNoneMatch != "" {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match requires exactly one tag", oci.ErrManifestInvalid)
+			}
 			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match requires exactly one tag", oci.ErrManifestInvalid)
+		}
+		if params.IfMatch != "" {
+			unq, err := strconv.Unquote(params.IfMatch)
+			if err != nil || oci.Digest(unq).Validate() != nil {
+				return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match must be a quoted digest", oci.ErrManifestInvalid)
+			}
+		}
+		if params.IfNoneMatch != "" && params.IfNoneMatch != "*" {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match only supports *", oci.ErrManifestInvalid)
 		}
 		currentState, err := r.layoutForRepoLocked(repo, false)
 		if err != nil {
@@ -171,8 +186,11 @@ func (r *Registry) PushManifest(ctx context.Context, repo string, data []byte, m
 		if err != nil && !errors.Is(err, oci.ErrManifestUnknown) && !errors.Is(err, oci.ErrNameUnknown) {
 			return oci.TaggedDescriptor{}, err
 		}
-		if current.Digest == "" || params.IfMatch != strconv.Quote(current.Digest.String()) {
-			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrManifestInvalid)
+		if params.IfMatch != "" && (current.Digest == "" || params.IfMatch != strconv.Quote(current.Digest.String())) {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-Match does not match the current tag digest", oci.ErrPreconditionFailed)
+		}
+		if params.IfNoneMatch != "" && current.Digest != "" {
+			return oci.TaggedDescriptor{}, fmt.Errorf("%w: If-None-Match failed: tag already exists", oci.ErrPreconditionFailed)
 		}
 	}
 	st, err := r.layoutForRepoLocked(repo, true)
