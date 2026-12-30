@@ -249,10 +249,11 @@ func ErrNotImplemented() *OCIError {
 
 // ErrPreconditionFailed is returned when a conditional manifest push
 // (If-Match or If-None-Match) does not match the target tag's current state.
+// Uses the existing OCI MANIFEST_INVALID error code with HTTP 412 Precondition Failed.
 func ErrPreconditionFailed(details string) *OCIError {
 	return &OCIError{
 		status:  http.StatusPreconditionFailed,
-		Code:    "PRECONDITION_FAILED",
+		Code:    "MANIFEST_INVALID",
 		Message: fmt.Sprintf("precondition failed: %s", details),
 	}
 }

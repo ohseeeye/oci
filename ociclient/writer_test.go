@@ -467,7 +467,7 @@ func TestConditionalManifestPushNoFallback(t *testing.T) {
 		requests <- request{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("If-Match")}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusPreconditionFailed)
-		_, _ = w.Write([]byte(`{"errors":[{"code":"PRECONDITION_FAILED","message":"If-Match does not match the current tag digest"}]}`))
+		_, _ = w.Write([]byte(`{"errors":[{"code":"MANIFEST_INVALID","message":"If-Match does not match the current tag digest"}]}`))
 	}))
 	t.Cleanup(srv.Close)
 	client := newManifestTestClient(t, srv)

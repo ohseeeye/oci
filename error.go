@@ -40,7 +40,6 @@ var errorStatuses = map[string]int{
 	ErrUnsupported.Code():         http.StatusBadRequest,
 	ErrTooManyRequests.Code():     http.StatusTooManyRequests,
 	ErrRangeInvalid.Code():        http.StatusRequestedRangeNotSatisfiable,
-	ErrPreconditionFailed.Code():  http.StatusPreconditionFailed,
 }
 
 // WireErrors is the JSON format used for error responses in
@@ -198,11 +197,14 @@ func (e *httpError) Unwrap() error {
 }
 
 // Is makes it possible for users to write `if errors.Is(err, oci.ErrRangeInvalid)`
-// even when the error hasn't exactly wrapped that error.
+// or `if errors.Is(err, oci.ErrPreconditionFailed)` even when the error hasn't
+// directly wrapped that sentinel.
 func (e *httpError) Is(err error) bool {
 	switch e.statusCode {
 	case http.StatusRequestedRangeNotSatisfiable:
 		return err == ErrRangeInvalid
+	case http.StatusPreconditionFailed:
+		return err == ErrPreconditionFailed
 	}
 	return false
 }
@@ -274,7 +276,12 @@ func MarshalError(err error) (errorBody []byte, httpStatus int) {
 	// is always consistent with the error code, but still allows a registry
 	// to choose custom HTTP status codes for other codes.
 	httpStatus = http.StatusInternalServerError
-	if status, ok := errorStatuses[e.Code_]; ok {
+	if errors.Is(err, ErrPreconditionFailed) {
+		httpStatus = http.StatusPreconditionFailed
+		if e.Code_ == "UNKNOWN" {
+			e.Code_ = ErrManifestInvalid.Code()
+		}
+	} else if status, ok := errorStatuses[e.Code_]; ok {
 		httpStatus = status
 	} else {
 		var httpErr HTTPError
@@ -347,8 +354,12 @@ var (
 	// ErrPreconditionFailed indicates that a conditional manifest push
 	// (such as PushManifestParameters.IfMatch or IfNoneMatch) did not match
 	// the current state of the target tag.
-	// ociserver maps this error to HTTP 412 Precondition Failed.
-	ErrPreconditionFailed = NewError("precondition failed", "PRECONDITION_FAILED", nil)
+	//
+	// Because the OCI Distribution Specification does not define a dedicated
+	// precondition error code, ociserver and MarshalError report HTTP 412
+	// Precondition Failed with the existing MANIFEST_INVALID wire code, and
+	// HTTPError.Is matches HTTP 412 responses against ErrPreconditionFailed.
+	ErrPreconditionFailed = errors.New("precondition failed")
 )
 
 func appendHTTPStatusPrefix(buf []byte, statusCode int) []byte {

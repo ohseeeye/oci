@@ -182,7 +182,7 @@ func TestManifestIfMatch(t *testing.T) {
 	var response oci.WireErrors
 	require.NoError(t, json.Unmarshal(stale.Body.Bytes(), &response))
 	require.Len(t, response.Errors, 1)
-	require.Equal(t, "PRECONDITION_FAILED", response.Errors[0].Code())
+	require.Equal(t, "MANIFEST_INVALID", response.Errors[0].Code())
 	require.Contains(t, response.Errors[0].Message, "If-Match does not match the current tag digest")
 	current, err := r.ResolveTag(t.Context(), "example/app", "latest")
 	require.NoError(t, err)
@@ -225,7 +225,7 @@ func TestManifestIfNoneMatch(t *testing.T) {
 	var response oci.WireErrors
 	require.NoError(t, json.Unmarshal(conflict.Body.Bytes(), &response))
 	require.Len(t, response.Errors, 1)
-	require.Equal(t, "PRECONDITION_FAILED", response.Errors[0].Code())
+	require.Equal(t, "MANIFEST_INVALID", response.Errors[0].Code())
 
 	// Invalid If-None-Match forms return 400 Bad Request.
 	require.Equal(t, http.StatusBadRequest, putINM(target, conditionIndex, `"other"`, "").Code)
